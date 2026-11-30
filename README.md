@@ -1,87 +1,52 @@
 # quantlink-docs
 
-quantlink 工作区文档的集中副本，按 **调查** 与 **设计** 两大类组织。
+quantlink 当前设计索引与历史设计归档。
 
-- 快照日期：2026-11-26
-- 性质：v1/v2/v3 与调查文档是集中副本；`设计/v4/` 是本仓维护的当前设计
-- 原仓库：各自 `docs/`、`quantlink-trading-architecture/`、`146/` 均保持不变
+- 更新日期：2026-11-30
+- 当前设计：`设计/v4/`
+- 历史设计：`设计/v1/`、`设计/v2/`、`设计/v3/`（只读）
+- 历史系统、调查和旧代码：`/Volumes/DevDisk/git/quantlink-legacy`
 
 ## 目录
 
 ```text
 quantlink-docs/
-├── 调查/
-│   ├── 146/                         历史 146 系统调查
-│   ├── trading-architecture/        现有 trading 系统架构调查
-│   ├── fasttrade/baselines/         FastTrade 基线记录
-│   └── fin/
-│       ├── evidence/                验收与运行证据
-│       ├── reviews/                 架构/实现评审
-│       ├── research/                专题调查
-│       ├── incidents/               事故记录
-│       ├── validation/              验证报告
-│       └── status/                  里程碑与状态
 └── 设计/
-    ├── v1/
-    │   ├── ors/
-    │   └── fasttrade/
-    ├── v2/
-    │   ├── ors/
-    │   └── fasttrade/
-    ├── v3/
-    │   ├── ors/
-    │   └── fasttrade/
-    ├── v4/                             当前设计（本仓维护）
-    ├── 当前/
-    │   ├── venue-contract/
-    │   ├── simvenue/
-    │   └── deploy/
-    └── 现有系统-fin/
-        ├── architecture/
-        ├── tasks/
-        ├── testing/
-        ├── runbooks/
-        ├── workflow/
-        ├── security/
-        └── ui/
+    ├── v1/                历史设计，只读
+    ├── v2/                历史设计，只读
+    ├── v3/                历史设计，只读
+    └── v4/                当前设计，唯一 current
+        ├── 001-v4-architecture.md
+        ├── 002-contract-v4.md
+        ├── 003-ors-v4.md
+        ├── 004-ors-sdk.md
+        ├── 005-ors-code-cleanup.md
+        ├── 006-script-tasks.md
+        ├── deploy/          deploy 当前设计
+        ├── logging/         日志当前设计
+        ├── simvenue/        SimVenue 当前设计
+        ├── venue-contract/  合同当前设计
+        ├── plans/
+        └── ref/
 ```
 
-## 来源映射
+## 来源
 
-| 集中位置 | 原位置 |
+| 位置 | 说明 |
 |---|---|
-| `调查/146/` | `quantlink-new/146/`（不含 `.git`） |
-| `调查/trading-architecture/` | `quantlink-new/quantlink-trading-architecture/`（不含 `.git`） |
-| `调查/fasttrade/baselines/` | `quantlink-fasttrade/docs/baselines/` |
-| `调查/fin/evidence/` | `quantlink-fin/docs/evidence/` |
-| `调查/fin/reviews/` | `quantlink-fin/docs/reviews/` |
-| `调查/fin/research/` | `quantlink-fin/docs/research/` |
-| `调查/fin/incidents/` | `quantlink-fin/docs/incidents/` |
-| `调查/fin/validation/` | `quantlink-fin/docs/validation/` |
-| `调查/fin/status/` | `quantlink-fin/docs/STATUS.md`、`01-里程碑与验收.md` |
-| `设计/v1/ors/` | `quantlink-ors/docs/v1/` |
-| `设计/v2/ors/` | `quantlink-ors/docs/v2/` |
-| `设计/v3/ors/` | `quantlink-ors/docs/v3/` |
-| `设计/v1/fasttrade/` | `quantlink-fasttrade/docs/v1/` |
-| `设计/v2/fasttrade/` | `quantlink-fasttrade/docs/v2/` |
-| `设计/v3/fasttrade/` | `quantlink-fasttrade/docs/v3/` |
-| `设计/v4/` | 本仓维护，不复制自其他仓库 |
-| `设计/v1/fasttrade/superpowers/` | `quantlink-fasttrade/docs/superpowers/` |
-| `设计/当前/venue-contract/` | `quantlink-venue-contract/docs/` |
-| `设计/当前/simvenue/` | `quantlink-simvenue/docs/` |
-| `设计/当前/deploy/` | `quantlink-deploy/docs/` |
-| `设计/现有系统-fin/architecture/` | `quantlink-fin/docs/architecture/` |
-| `设计/现有系统-fin/tasks/` | `quantlink-fin/docs/tasks/` |
-| `设计/现有系统-fin/testing/` | `quantlink-fin/docs/testing/` |
-| `设计/现有系统-fin/runbooks/` | `quantlink-fin/docs/runbooks/` |
-| `设计/现有系统-fin/workflow/` | `quantlink-fin/docs/workflow/` |
-| `设计/现有系统-fin/security/` | `quantlink-fin/docs/security/` |
-| `设计/现有系统-fin/ui/` | `quantlink-fin/docs/ui/` |
+| `设计/v4/` | 本仓维护，当前设计真源 |
+| `设计/v1..v3/` | 历史设计副本，只读；修改先改原仓库 |
+| `quantlink-legacy/146/docs` | 146 调查报告 |
+| `quantlink-legacy/quantlink-fin/docs` | 现有系统 fin 的设计与调查 |
+| `quantlink-legacy/quantlink-trading/docs` | 旧 trading 代码与架构档案 |
+| `quantlink-fasttrade/docs/baselines` | FastTrade 校准基线 |
+
+legacy 路径详见 [`LEGACY.md`](LEGACY.md)。
 
 ## 使用规则
 
-1. v1/v2/v3 和调查文档修改时，先改原仓库文档；本仓只做集中快照。
-2. `设计/v4/` 例外：直接在 `quantlink-docs` 修改，作为当前设计真源。
-3. 跨版本相对链接在集中目录下可能失效；阅读时以原仓库路径为准。
-4. `146` 使用工作区内的 `quantlink-new/146`，不是 `/Volumes/DevDisk/146` 历史代码盘。
-5. `.git`、`.DS_Store`、`node_modules` 和构建产物不进入本仓。
+1. `设计/v4/` 是当前设计真源，直接在本仓修改。
+2. `设计/v1..v3/` 只读；需要旧行为时按新设计重写，不复制旧代码。
+3. 调查文档归入对应项目或 `quantlink-legacy`，本仓不再保留 `调查/` 副本。
+4. `设计/当前` 已并入 `设计/v4`，不再单独维护。
+5. 不提交 `.DS_Store`、`node_modules`、构建产物。

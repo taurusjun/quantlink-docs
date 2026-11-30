@@ -9,6 +9,10 @@
 - 数据任务：`006-script-tasks.md`
 - ORS 实施计划：`plans/2026-11-26-ors-implementation.md`
 - ORS 基线比较：`ref/001-ors-baseline-comparison.md`
+- Deploy 当前设计：`deploy/version-matrix.md`
+- 日志当前设计：`logging/`
+- SimVenue 当前设计：`simvenue/`
+- 合同当前设计：`venue-contract/`
 - 历史：`../v3/` 保留，不再作为实现基线
 
 ```text
