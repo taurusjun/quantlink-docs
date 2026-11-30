@@ -51,21 +51,30 @@ local 9 repo clean
 local versions/1.0.0.env 7 refs == HEAD
 local bash -n deploy.sh / gen_contract_cpp.sh OK
 190 /root/quantlink-new 7 repo clean, HEAD == local
-190 deploy build 运行中
+190 build OK: contract-1.0.0_simvenue-0.2.5_fasttrade-0.2.0_ors-v4_aeron-1.54.0_20261130T131937Z
+190 install rc=0
+190 current -> 20261130T131937Z
+190 quantlink-aeron active
+190 quantlink-simvenue@ors-simnow active
+190 quantlink-data CLI rc=0
+190 data timers enabled, inactive
 ```
 
 ## 未决问题
 
-- 190 build 结果；失败需修构建，不改运行面。
-- 190 install 后 data gate / SimVenue / ORS E2E 未跑。
+- data gate：`product-master.ini` 仍是模板，缺 `product-master.env`，`controls/instruments.txt` 为空。
+- FastTrade E2E：release 只有 `fasttrade/lib/access-sdk.jar`，没有 `fasttrade/bin/fasttrade-tradebot`；`verify-release.sh` 仍是旧脚本。
+- data timers 已 enable 但未 start；配置就绪后再 start。
+- 146 codegraph 索引后台运行中。
 - `quantlink-fin` 仍有原先未跟踪的 `.archify` 生成目录，已原样保留。
 
 ## 下一步
 
-1. 检查 190 build 日志。
-2. build 通过后 install。
-3. 跑 data gate + SimVenue/ORS E2E。
-4. 更新 `STATUS.md` 和本 handoff。
+1. 提供真实 data 配置和 controls。
+2. start data timers，跑 data gate。
+3. 补 TradeBot 打包/verify 脚本，跑 SimVenue/FastTrade E2E。
+4. 等 146 codegraph 完成。
+5. 更新 `STATUS.md` 和本 handoff。
 
 ## 阻塞
 

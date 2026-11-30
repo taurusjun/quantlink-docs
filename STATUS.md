@@ -20,14 +20,20 @@ deploy build
 - `quantlink-docs` 只保留 `设计/v1..v4`；调查文档已归入项目/legacy。
 - `quantlink-data` 纳入 `quantlink-deploy`：wheelhouse、venv、systemd units/timers、`/opt/quantlink/data`。
 - 190 构建目录 `/root/quantlink-new` 已同步，所有 repo HEAD 与 `versions/1.0.0.env` 一致。
+- 190 build 通过：`contract-1.0.0_simvenue-0.2.5_fasttrade-0.2.0_ors-v4_aeron-1.54.0_20261130T131937Z`。
+- 190 install 通过（rc=0）；`/opt/quantlink/current` 已指向新 release；Aeron/SimVenue active。
+- data venv/CLI 安装成功；5 个 data timers 已 enable。
 
 ## 进行中
 
-- 190 `./deploy.sh build`：后台执行，日志 `/root/quantlink-new/deploy-build.log`。
-- 构建通过后：install、data gate、SimVenue/ORS E2E。
+- 146 codegraph 索引：后台运行，日志 `codegraph-146.log`。
+- data live gate：等待真实配置和 controls。
 
 ## 阻塞
 
+- data gate：`/etc/quantlink/data/product-master.ini` 仍是模板，缺 `product-master.env`，`controls/instruments.txt` 为空；需要真实 CTP/DB 配置和 controls 清单。
+- FastTrade E2E：当前 release 只有 `fasttrade/lib/access-sdk.jar`，没有 `fasttrade/bin/fasttrade-tradebot`；`verify-release.sh` 也仍是旧脚本。需要先补 TradeBot 打包/验证脚本。
+- data timers 已 enable 但 inactive；配置未就绪前不要 start。
 - CTP VenueSession 4100/4110 实盘验证：等交易时段。
 - 24h soak 最终 PASS：需要新的完整交易日窗口。
 - SimShengli 平仓账本归属：等开盘后复测。
@@ -48,11 +54,11 @@ deploy build
 
 ## 下一步
 
-1. 等 190 build 结束；失败先修构建，不改运行面。
-2. build 通过后 install；确认 `quantlink-data-*` timers 已 enable。
-3. 在 CTP/DB 可用窗口跑 `quantlink-data gate --session day`。
-4. 跑 SimVenue/ORS E2E；记录 release 和版本矩阵。
-5. 最后更新 `STATUS.md` 和 handoff。
+1. 提供真实 `product-master.ini`、`product-master.env` 和 `controls/instruments.txt`。
+2. 配置就绪后 start data timers，跑 `quantlink-data gate --session day`。
+3. 补 FastTrade TradeBot 的 release 打包和 `verify-release.sh`，再跑 SimVenue/FastTrade E2E。
+4. 等 146 codegraph 索引完成，记录状态。
+5. 更新 `STATUS.md`、handoff 和版本矩阵。
 
 ## 最后验证
 
@@ -60,8 +66,13 @@ deploy build
 local: 9 个 current repo clean
 local: versions/1.0.0.env 7 个 ref 匹配 HEAD
 local: deploy.sh / gen_contract_cpp.sh bash -n OK
-190:   /root/quantlink-new 7 个 repo clean，HEAD 匹配
-190:   build 运行中
+190:   build OK，release 20261130T131937Z
+190:   install rc=0，current 指向新 release
+190:   quantlink-aeron active
+190:   quantlink-simvenue@ors-simnow active
+190:   quantlink-data CLI rc=0
+190:   data timers enabled，但 inactive
+190:   release 无 fasttrade/bin/fasttrade-tradebot
 ```
 
 不要把凭据、完整日志、CSV 或原始 CTP 行写进本文件。
