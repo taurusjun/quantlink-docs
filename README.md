@@ -7,6 +7,16 @@ quantlink 当前设计索引与历史设计归档。
 - 历史设计：`设计/v1/`、`设计/v2/`、`设计/v3/`（只读）
 - 历史系统、调查和旧代码：`/Volumes/DevDisk/git/quantlink-legacy`
 
+## 入口
+
+| 文档 | 用途 |
+|---|---|
+| [`STATUS.md`](STATUS.md) | 当前状态、阻塞、下一步 |
+| [`INDEX.md`](INDEX.md) | repo/文档地图 |
+| [`DECISIONS.md`](DECISIONS.md) | 跨 repo 决策 |
+| [`LEGACY.md`](LEGACY.md) | legacy 路径 |
+| [`handoffs/`](handoffs/) | session 交接 |
+
 ## 目录
 
 ```text
