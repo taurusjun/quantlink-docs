@@ -173,3 +173,19 @@
 影响：FastTrade E2E 阻塞在 TradeBot 设计，不是部署打包；release 暂时只有 `access-sdk`。
 
 链接：`4c25b17`、`设计/v4/001-v4-architecture.md`、`设计/v4/004-ors-sdk.md`
+
+---
+
+## 2026-11-30 — data live contractfile 使用可写路径
+
+状态：accepted
+
+背景：`product-master` 以 `quantlink` 用户运行，`/home/hft/tbdata` 和旧 trading 的 contractfile 目标对 `quantlink` 不可写；发布到旧路径会 `PermissionError`，且 current 已切换后无法回滚。
+
+决定：新 data 的 live contractfile 改为 `/var/lib/quantlink/data/contractfile`；旧 `/home/hft/tbdata/contractfile` 保留给旧 trading，不混用。SimNow data 使用 `tcp://182.254.243.31:30001`，`40001` 返回的 trading day 过期。
+
+替代方案：给旧路径加 ACL/改 owner。暂不采用，避免影响旧系统。
+
+影响：新 ORS/TradeBot 消费方必须读取新路径；下次 deploy 不再覆盖已有生产配置。
+
+链接：`quantlink-data/config/product-master.ini.example`、`quantlink-data/deploy/README.md`
