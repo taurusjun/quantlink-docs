@@ -157,3 +157,19 @@
 影响：旧 trading 仓库增加 docs 提交；当前系统不依赖。
 
 链接：`LEGACY.md`
+
+---
+
+## 2026-11-30 — FastTrade TradeBot 尚待设计
+
+状态：accepted
+
+背景：`fasttrade-tradebot` 是 2026-11-24 删除的 Java 单策略 MVP（`4c25b17`）。`quantlink-fasttrade` 的边界是 **Access + TradeBot**；当前实现只有 `access-sdk`，TradeBot 还没有设计/实现。
+
+决定：保留 `quantlink-fasttrade` 的 Access + TradeBot 边界；不恢复已删除的 Java MVP 作为最终实现；TradeBot 重新设计后再做实现和 E2E。
+
+替代方案：从 git 历史恢复 MVP，或直接复用 `tb_origin` TradeBot 作为最终实现。V4 不采用。
+
+影响：FastTrade E2E 阻塞在 TradeBot 设计，不是部署打包；release 暂时只有 `access-sdk`。
+
+链接：`4c25b17`、`设计/v4/001-v4-architecture.md`、`设计/v4/004-ors-sdk.md`

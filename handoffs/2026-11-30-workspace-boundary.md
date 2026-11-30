@@ -63,7 +63,7 @@ local bash -n deploy.sh / gen_contract_cpp.sh OK
 ## 未决问题
 
 - data gate：`product-master.ini` 仍是模板，缺 `product-master.env`，`controls/instruments.txt` 为空。
-- FastTrade E2E：release 只有 `fasttrade/lib/access-sdk.jar`，没有 `fasttrade/bin/fasttrade-tradebot`；190 旧 `/opt/quantlink/fasttrade/bin` 也只有 start/run/stop 脚本；`fasttrade-tradebot` 模块已在 `4c25b17` 删除；`verify-release.sh` 仍是旧脚本。
+- V4 范围：`quantlink-fasttrade` = Access + TradeBot；当前只有 `access-sdk`；TradeBot 尚未设计/实现；不恢复 `4c25b17` 删除的 Java MVP；FastTrade E2E 等设计后再做。
 - data timers 已 enable 但未 start；配置就绪后再 start。
 - 146 codegraph 索引后台运行中。
 - `quantlink-fin` 仍有原先未跟踪的 `.archify` 生成目录，已原样保留。
@@ -72,7 +72,7 @@ local bash -n deploy.sh / gen_contract_cpp.sh OK
 
 1. 提供真实 data 配置和 controls。
 2. start data timers，跑 data gate。
-3. 补 TradeBot 打包/verify 脚本，跑 SimVenue/FastTrade E2E。
+3. FastTrade E2E 等 TradeBot 设计后再做；当前只验证 Access SDK/release 安装。
 4. 等 146 codegraph 完成。
 5. 更新 `STATUS.md` 和本 handoff。
 

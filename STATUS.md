@@ -24,6 +24,12 @@ deploy build
 - 190 install 通过（rc=0）；`/opt/quantlink/current` 已指向新 release；Aeron/SimVenue active。
 - data venv/CLI 安装成功；5 个 data timers 已 enable。
 
+## V4 范围
+
+- `quantlink-fasttrade` 负责 Access + TradeBot。
+- 当前实现只有 `access-sdk`；TradeBot 尚未设计/实现。
+- 不恢复 `4c25b17` 删除的 Java `fasttrade-tradebot` MVP；FastTrade E2E 等 TradeBot 设计后再做。
+
 ## 进行中
 
 - 146 codegraph 索引：后台运行，日志 `codegraph-146.log`。
@@ -32,8 +38,9 @@ deploy build
 ## 阻塞
 
 - data gate：`/etc/quantlink/data/product-master.ini` 仍是模板，缺 `product-master.env`，`controls/instruments.txt` 为空；需要真实 CTP/DB 配置和 controls 清单。
-- FastTrade E2E：当前 release 只有 `fasttrade/lib/access-sdk.jar`，没有 `fasttrade/bin/fasttrade-tradebot`；190 旧 `/opt/quantlink/fasttrade/bin` 也只有 start/run/stop 脚本；`fasttrade-tradebot` 模块已在 `4c25b17` 删除，`verify-release.sh` 仍是旧脚本。需要先定义新的 TradeBot 运行时/打包方式。
+- 190 还留有上次 live 测试配置 `/tmp/quantlink-data-live.ini`（SimNow，临时路径）；可据此生成生产配置，但需要确认 CTP/DB 和 controls。
 - data timers 已 enable 但 inactive；配置未就绪前不要 start。
+- FastTrade E2E：TradeBot 尚未设计/实现；release 只有 `access-sdk`；等设计后再做。
 - CTP VenueSession 4100/4110 实盘验证：等交易时段。
 - 24h soak 最终 PASS：需要新的完整交易日窗口。
 - SimShengli 平仓账本归属：等开盘后复测。
