@@ -19,9 +19,9 @@
 | 数据 | `data/` 563 MB / 4,280 文件，其中 BSE 历史数据 492 MB；真正被 Live 中国链路使用的只有十几个小文件 | V |
 | 脚本 | SVN 版 12 个 perl/sh（面向 `TradeBot_Multi`，已过时）；运行版 8 个（`RunStrategies*.sh` 才是实际入口） | V |
 | 日志 | TradeBot 8.1 MB 目录 / 3 个运行日志（6.5 MB）；GUI **9.0 GB** / 25 个；DataService 866 MB / 296 个；CME 录制 40 MB / 79 个 | V |
-| 持久化 | **无数据库**；TradeBot 的订单/仓位/PnL 全在内存；唯一落盘的仓位快照是 ORS 侧 `position.csv`（2 行） | V |
+| 持久化 | **无数据库**；TradeBot 的订单/仓位/PnL 全在内存；唯一落盘的仓位快照是 ORS 启动读取的 `position.csv`（2 行，外部 `reqPos` 写） | V |
 | 最大陷阱 | 控制文件的时段是 **GMT**，TradeBot 日志也是 **GMT**；GUI/DataService 日志是 **本地 CST（UTC+8）** | V/I |
-| 最大缺口 | 无仓位/PnL 持久化：TradeBot 重启即空仓，cron 又直接 `pkill -9`；唯一快照是 ORS 侧 `position.csv` | V |
+| 最大缺口 | 无仓位/PnL 持久化：TradeBot 重启即空仓，cron 又直接 `pkill -9`；唯一快照是外部 `reqPos` 写、ORS 启动读的 `position.csv` | V |
 
 一句话：**这套系统是“文件即配置、进程即状态”的 2015 年单机架构。controls/models 是每日复制出来的参数模板，TradeBot 只读一次；运行参数的真实历史只保存在日志头里，控制文件本身会被事后改写。**
 
@@ -750,6 +750,7 @@ cu1510,1,0,1,0
 - 由 `3/leon/bin/reqPosAMd_sgitNew` 通过 CTP `OnRspQryInvestorPositionDetail` 查询后覆盖写（strings 里有 `getDetailPosition`、`writePositionfile`）。
 - 配置在 `/home/leon/CL/config/.leonConfig.cfg:21`；cron 每天 08:10/20:20 各跑一次（`2/var/spool/cron/root:4,13`）。
 - **没有历史**：每次覆盖同一文件；列语义未文档化（§11）。
+- 完整链路（ORS 启动读取、TB 归零、Qt5 GUI DataService 来源）见 `FAQ/210-position-file-lineage.md`。
 
 ### 4.7 其它数据
 
@@ -1136,7 +1137,7 @@ GUI 日志**不记录 PnL 数值**，只记录 UI 更新与消息；仓位/PnL �
 | 成交 | 否（仅日志文本 + GUI 手工 CSV） | `Trade:` / `TRADE_CONFIRM` |
 | 当前仓位 | 否（内存） | `ExecutionStrategy::m_netpos` |
 | 已实现/未实现 PnL | 否（内存 + 日志快照） | `m_netPNL/m_realizedPNL/m_unrealizedPNL` |
-| 日终仓位 | 仅 ORS 快照 | `position.csv`，覆盖写 |
+| 日终仓位 | 仅 ORS 启动读取的外部快照 | `position.csv`，由 `reqPosAMd_sgitNew` 覆盖写；ORS 运行中不写 |
 | 日终 PnL | 否 | 只有 TradeBot 日志最后一条 `Trade:` |
 | 策略参数 | 是（controls/models） | 但会被每日复制/盘中编辑 |
 | GUI 合约/费率 | 是 | `Position.csv` |

@@ -28,6 +28,7 @@
 | `206-contract-catalog.md` | 合约与期权目录：ContractKey、ContractCatalog、OptionCatalog、OptionLeg、读模型 join |
 | `207-tbadmin-ui-fields-vs-146.md` | tbadmin UI 字段与 146 差异；PyBot 字段单独归类；补齐逻辑与 205 对齐 |
 | `208-pythonbot-analysis.md` | PythonBot 运行架构、tVar/tCache 闭环、风险与迁移建议 |
+| `210-position-file-lineage.md` | 146 ORS / 146 TB / 公司 ORS / tb_origin / Qt5 GUI 的 position 文件与 position table 汇总（合并原 209） |
 
 > 说明：009 起包含按用户要求追加的新系统结构问答和设计文档；更早关于 `quantlink-trading` / `quantlink-fin` / FastTrade 设计的问题不属于 146，未放入本目录。
 >

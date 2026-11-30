@@ -337,7 +337,7 @@ QTableView
 - 表头状态用 `QSettings(QSettings::IniFormat, QSettings::UserScope, "Test")` 的 `"PositionCol"` 保存/恢复，而不是其他窗口用的 `AlphaGrep/SkylineGUI`。[V `Position.cpp:50-52`、`:60-66`]
 
 **持仓表的功能缺口**：
-- 部署目录 `3/GUI/SH` 没有 `Position.csv`，所以启动时表是空的，所有行都来自 PNL 流；`Group/Mult/Fees` 全为空/1/0。[V `3/GUI/SH` 文件列表；`PositionModel.cpp:237`]
+- 部署目录 `3/GUI/SH/Position.csv` 实际存在（138 B、8 行），启动时先插入 `Symbol/Group/Mult/Fees` 元数据行（位置/PNL 为 0/空）；随后 `NetPnlInfo` 流按 symbol 填充 Account/数量/均价/NetPosition/PNL。[V `3/GUI/SH/Position.csv`；`PositionModel.cpp:232-299`]
 - 用户在表里改的 Group/Mult/Fees **不会写回 CSV**，关窗即丢。[V `Position.cpp:60-70`、`PositionModel.cpp:302-315`]
 - `m_MapSymbolRow` 只用 `m_symbol` 做键，不区分 `m_accountId`/`m_exchangeType`/`m_tradingSymbol`；同一 symbol 在不同账户/交易所会合并成一行。[V `PositionModel.cpp:148-168`]
 - `FillData()` 的组汇总用 `if (grp != 0)`（`0` 被当作空 `const char*`），且 `m_Group[grp].first` 用 `operator[]` 取，组不存在时默认 `(0,0)`，没有校验 `grp_c` 是否等于当前行。新行 `GroupCol` 为空但非 null 时，首行 PNL 可能被当成“空组汇总行”反复累加。是否触发取决于 Qt 5.3 下 `QString("")` 的 null/empty 状态，建议用样例数据实测；但代码本身没有防线。[V/I]
@@ -675,7 +675,7 @@ SkylineFL 的持仓表是**简化版**：
 - 没有旧 GUI 的 `LTP/NetVal/OVNNetExp/NetExp/LTT/1MinDiff/5MinDiff/10MinDiff/Yield/RPnL/URPnl/Trade%/OpType/Expiry/1MinPnL/5MinPnL/10MinPnL/OvnPnL/IDPnL` 等 30 列。[V `NetPnlModel.cpp:14-213` vs `PositionModel.cpp:53-140`]
 - 没有旧 GUI 的 Options/Futures/Equities/Total 汇总网格。[V `ExchangeWidget.cpp:331-368`]
 - PnL 颜色：`PositionModel::data` 对 NetPos 列（6）正绿负红；旧 GUI 对 PnL 列（eCol_NetPnl）浅绿/浅红背景。[V `PositionModel.cpp:32-43`、`NetPnlModel.cpp:435-453`]
-- 数据来自 `PNLCollector` 推送，不是定时轮询；每个交易所一个 collector。[V `Position.cpp:23-35`、`PNLCollector.cpp:42-57`]
+- 数据来自 `PNLCollector` 推送；每个交易所一个 collector。GUI 自身没有定时器，但 DataService 的 `NetPnlCommandHandler` 每 1 秒检查并推送 `m_isChanged` 的记录，所以有数据时有效刷新约 1 Hz。[V `Position.cpp:23-35`、`PNLCollector.cpp:42-57`、`netpnlcommandhandler.cpp:47-72`、`netpnlstore.cpp:505-511`]
 - 组/乘数/手续费可编辑，但不持久化（见 §2.6）。[V `PositionModel.cpp:317-419`、`Position.cpp:60-70`]
 
 ### 4.4 挂单、成交、订单响应
@@ -900,7 +900,7 @@ Qt4 日志：
 | `2/usr/local/lib` 无 `libzmq.so` 符号链接（只有 `.a` 和 `.so.4.0.0`） | `-lzmq` 可能链接到静态 4.0.5，与部署的 3.2 ABI 不一致 | `ls`[V] |
 | ZMQ 头文件 4.0.5 vs 部署库 3.2 ABI | 重建时 API/ABI 代差；本项目只用基础 API，风险中等 | `2/usr/local/include/zmq.h:32-34`；`strings libzmq.so.3.1.0`[V/I] |
 | Qt4 `libQt*.so.4` 符号链接 | Qt4 GUI 不能按原样启动 | `3/infra/.../ls` vs `2/GUI/TradingSystemsGUI.tar.gz`[V] |
-| `Position.csv` 不在 `3/GUI/SH` | 持仓表启动为空，Group/Mult/Fees 全空/1/0 | 文件列表；`PositionModel.cpp:237`[V] |
+| `3/GUI/SH/Position.csv` 只是元数据表 | 启动时先显示 8 个 symbol 的 Group/Mult/Fees，位置/PNL 仍需 DataService 流填充；无流则显示 0/空 | `3/GUI/SH/Position.csv`；`PositionModel.cpp:232-265`[V] |
 | `FrontEndConfig.xml` 的 `/home/punit/pnl/` 不存在 | 旧 GUI 17:00 自动保存静默失败 | `FrontEndConfig.xml:4`；`2/etc/passwd` 用户列表[V] |
 | `GuiSettings.xml` 源码 15150/4 策略 vs 部署 15213/34 | 直接用源码配置启动会连错端口/只显示 4 行 | 两份配置[V] |
 | `SkylineFL_GUI.pro` 用 `$$(HOME)/infrastructure` | 构建用户 HOME 必须是 `/home/dalong`（或手工改路径） | `.pro:18-31`；`Makefile:5`[V] |
@@ -987,7 +987,7 @@ export LD_LIBRARY_PATH=/home/GUI/SH/
 2. `LD_LIBRARY_PATH` 指向 bundle（RPATH 指向不存在的 `/home/dalong/Qt5.3.1`）。[V/I]
 3. `15213` 未被占用；`GuiMsgHub::recv` 里 `zmq_bind` 失败会 `exit(-1)`（在接收线程里）。[V `GuiMsgHub.cpp:69-72`]
 4. DataService 在 `127.0.0.1:20000` 可达；否则启动时每个 collector 的 `waitForConnected()` 最长 30 s，GUI 会长时间无响应。[V `DataCollector.cpp:43-56`]
-5. `Position.csv` 可选；没有就空表。[V]
+5. `Position.csv` 可选；有则先显示 8 行元数据（位置/PNL 仍由 DataService 流填充），没有则表从空开始。[V]
 6. 日志会写当前目录；确保磁盘空间（单日可达 600 MB）。[V]
 
 `runChinaGui.sh`：
@@ -1156,7 +1156,7 @@ taskset -c 15 ./TradingSystemsGUI
 - 建议：行情/FV 消息降到 DEBUG 或采样；按天/大小滚动 + 压缩；保留最近 3–5 天。
 
 **R17. 持仓组/乘数/手续费不持久化，且组汇总逻辑脆弱**
-- `AddToCsv` 未调用；`Position.csv` 只读；部署目录没有该文件。[V `Position.cpp:60-70`、`PositionModel.cpp:302-315`]
+- `AddToCsv` 未调用；`Position.csv` 只读；部署目录有 8 行元数据，但位置/PNL 不写回。[V `Position.cpp:60-70`、`PositionModel.cpp:302-315`、`3/GUI/SH/Position.csv`]
 - `FillData()` 的 `grp != 0`/`m_Group[grp].first` 没有命中校验；空组可能落到第 0 行。[V `PositionModel.cpp:194-200`]
 - 结果：用户改的费用/乘数重启即丢；首行 PNL 可能被当成合计行。[V/I]
 - 建议：明确的 `Save` 按钮 + 原子写 CSV；组汇总用显式 `contains()` 和有效行号校验。

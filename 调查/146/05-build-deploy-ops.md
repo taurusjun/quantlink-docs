@@ -70,7 +70,7 @@
 | `/home/dalong/{Qt5.3.1,infrastructure,FromDaya/SkylineFL_GUI}` | Qt5 SDK、infra 源码、GUI 源码/本机构建 | 【V】`.pro`/`Makefile` |
 | `/home/leon/{CL,bin,log,pyScripts}` | 2015-07 实际在跑的另一套策略（SHStrategy_new） | 【V】`startAll_new2.sh` |
 | `/home/jfs/linux-64bin/{quotgate,tradegate}` | 本地柜台网关（7776/7777） | 【V】`startfs` |
-| `/home/piyush/ORS_CHINA_extreme/log/position.csv` | ORS 唯一持久化持仓文件 | 【V】ORS cfg `POSITION_FILE` |
+| `/home/piyush/ORS_CHINA_extreme/log/position.csv` | ORS 启动读取的持仓快照（外部 `reqPos` 覆盖写） | 【V】ORS cfg `POSITION_FILE`、`FAQ/210` |
 
 **用户**：`2/etc/passwd` 只有 `jfs:500`、`TradeBot:501`、`Midas:502`、`leon:503`；`dalong`、`piyush`、`punit` **不是本机用户**，他们的目录是从别的机器拷来的（`3/dalong`、`3/piyush`）。这解释了 GUI 的 RPATH 为什么指向 `/home/dalong/Qt5.3.1` 却在本机不存在。
 
@@ -362,7 +362,7 @@ nohup /home/infra/prod/bin/china_ors_extreme_new \
 1. **先删 4 个 SysV SHM**（3872 请求、727272 client store、4872 响应、872 行情），再启动。删之前**不会** `pkill` 旧 ORS；如果旧进程还在，会出现“旧进程用已删除段、新进程建新段”的双实例。`2/root/.bash_history:598-601` 的标准做法是先 `pkill -9 ors` 再跑脚本。
 2. 没有 `taskset`；亲和性由配置里的 `*_CPU_AFFINITY` 在进程内设置（`prod.china.ors_new.cfg:48-53`）。
 3. 日志：`cmd.ors_YYYYMMDD` 是 stdout；详细日志由 `LOG_FILE=/home/infra/prod/log/extremeors-log` 生成 `extremeors-log-YYYYMMDD-HH.MM.SS.log`（`prod.china.ors_new.cfg:29`）。**详细日志时间是 UTC，文件名是本地时间（CST），相差 8 小时**（`extremeors-log-20150724-20.21.01.log:3` 是 `12:21:01`）。【V】
-4. `POSITION_FILE=/home/piyush/ORS_CHINA_extreme/log/position.csv`（`:39`）；这是 ORS 唯一持久化持仓，启动时读、运行中写。7/24 内容是 `ag1512,8,0,8,0` / `cu1510,1,0,1,0`。【V】
+4. `POSITION_FILE=/home/piyush/ORS_CHINA_extreme/log/position.csv`（`:39`）；这是 ORS 启动时读取的仓位快照，**ORS 运行中不写**；文件由 `reqPosAMd_sgitNew` 在 08:10/20:20 覆盖写。7/24 内容是 `ag1512,8,0,8,0` / `cu1510,1,0,1,0`。【V】`FAQ/210`
 5. `RMS_CONFIG_FILE`/`RMS_FIRMWIDE_CONFIG_FILE`（`:42-44`）指向 `config/rms/`；启用的检查只有 `TICKER_LIMIT_CHECK`、`QUANTITY_FIRMLEVEL_CHECK`、`CANCEL_CONFIRMS_COUNT_CHECK`，**`STOP_LOSS_CHECK` 被注释掉**（`prod.china.rms.xml:2-9`）。账户级/品种级亏损限额写在 `:43-46`，但未启用对应检查，实际不生效。【V】
 6. `FRONT_ADDR_ORS=tcp://127.0.0.1:7776`、`FRONT_ADDR_MD=tcp://127.0.0.1:7777`（`:1,5`）——7/13 从直连 `192.168.1.1` 改成**本地网关**；`prod.china.ors_new.cfg.bak` 还是旧地址。这是 7 月最重要的拓扑变更。【V】
 
@@ -746,7 +746,7 @@ pidFile.close();
 
 | 动作 | 可能丢什么 | 缓解 |
 |---|---|---|
-| `kill -9 ors` | 最后一次 `position.csv` 写入、在途报单/回报 | 收盘后杀；次日 `reqPositionFile.sh` 从柜台重新拉 |
+| `kill -9 ors` | 在途报单/回报；不影响外部已生成的 `position.csv`（ORS 不写该文件） | 收盘后杀；次日 `reqPositionFile.sh` 从柜台重新拉 |
 | `kill -9 TradeBot` | 策略内存中的挂单/净仓；不会自动平仓 | 先 `SIGTSTP` 全平；或用 `squareoff` 工具 |
 | `ipcrm` 时旧进程未死 | 旧进程继续写已删除段；新进程读不到 | 先 `pkill -9`，再 `ipcs/ipcrm` |
 | `mdreceiverX` 重复启动 | 同一 UDP 包被多个进程消费；SHM 头错乱 | 只保留一个；启动前 `pkill -9 mdreceiver` |
@@ -853,7 +853,7 @@ sh /home/TradeBot/livescripts/CopyControlsModels \
 | `3/TradeBot/log` | 全留（8 MB） | 策略行为证据 |
 | `3/re/*.log` + `log/*.stats` | 全留（40 MB） | 行情质量/丢包 |
 | `3/leon/log` | 按业务窗口 | 39 GB，最大头 |
-| `position.csv` | 每日快照 | 唯一持久化持仓，只有 30 字节 |
+| `position.csv` | 每日快照 | 唯一仓位快照，只有 30 字节；外部写，ORS 只读 |
 
 ---
 

@@ -370,7 +370,7 @@ GUI  PUSH connect localhost:15300..15333 → 策略 PULL bind tcp://*:<port>
 
 ### 5.4 不能重建什么
 
-- **运行前初始仓位**：TradeBot 不落盘、不读 `position.csv`；ORS 只覆盖写 30 字节快照。【V】`04 §7.3`
+- **运行前初始仓位**：TradeBot 不落盘、不读 `position.csv`；ORS 启动读 30 字节快照，但运行中不写；快照由外部 `reqPosAMd_sgitNew` 覆盖写。【V】`04 §7.3`、`FAQ/210`
 - **运行时的完整 control/model**：归档的是最后一次编辑后的版本；6/18 同一个 control 路径在日志里出现两种窗口（`0100-0215` 与 `1300-1830`），证明盘中改过。【V】`04 §2.8`
 - **完整订单簿**：只有成交时刻的 `BB0/BA0/BQty/AQty`，不是逐档历史。【V】
 - **手工单的完整内容/操作者**：GUI 只记 “Sent new order”；CSV 是手工导出且截断 500 行。【V】
@@ -439,7 +439,7 @@ GUI  PUSH connect localhost:15300..15333 → 策略 PULL bind tcp://*:<port>
 | 账本 | 位置 | 谁维护 | 恢复来源 | 问题 |
 |---|---|---|---|---|
 | 策略净仓 `m_netpos` | TradeBot 进程内存 | 成交累计 | **无**（重启归零） | 与交易所/ORS 仓位的唯一真相分离 |
-| 账户/交易所仓位 | ORS/CTP | ORS | `position.csv`（ORS 启动读） | 30 B、每日覆盖两次、无历史 |
+| 账户/交易所仓位 | ORS 内存 + 外部快照 | ORS 维护 `mapContractPos`；`reqPos` 写 `position.csv` | `position.csv`（ORS 启动读） | 30 B、每日覆盖两次、无历史；ORS 运行中不写 |
 | 手工仓/展示 | GUI `PositionModel` | DataService 流 | 无 | 只在内存；Group/Mult/Fees 不持久化 |
 | 订单 | TradeBot 内存 + 日志 | TradeBot | 无 | 重启后订单表空；交易所可能仍有挂单 |
 | PnL | TradeBot 内存 + 日志 | TradeBot | 无 | 重启后归零 |
