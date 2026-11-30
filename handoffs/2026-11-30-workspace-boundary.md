@@ -63,7 +63,7 @@ local bash -n deploy.sh / gen_contract_cpp.sh OK
 ## 未决问题
 
 - data gate：`product-master.ini` 仍是模板，缺 `product-master.env`，`controls/instruments.txt` 为空。
-- FastTrade E2E：release 只有 `fasttrade/lib/access-sdk.jar`，没有 `fasttrade/bin/fasttrade-tradebot`；`verify-release.sh` 仍是旧脚本。
+- FastTrade E2E：release 只有 `fasttrade/lib/access-sdk.jar`，没有 `fasttrade/bin/fasttrade-tradebot`；190 旧 `/opt/quantlink/fasttrade/bin` 也只有 start/run/stop 脚本；`verify-release.sh` 仍是旧脚本。
 - data timers 已 enable 但未 start；配置就绪后再 start。
 - 146 codegraph 索引后台运行中。
 - `quantlink-fin` 仍有原先未跟踪的 `.archify` 生成目录，已原样保留。

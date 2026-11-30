@@ -32,7 +32,7 @@ deploy build
 ## 阻塞
 
 - data gate：`/etc/quantlink/data/product-master.ini` 仍是模板，缺 `product-master.env`，`controls/instruments.txt` 为空；需要真实 CTP/DB 配置和 controls 清单。
-- FastTrade E2E：当前 release 只有 `fasttrade/lib/access-sdk.jar`，没有 `fasttrade/bin/fasttrade-tradebot`；`verify-release.sh` 也仍是旧脚本。需要先补 TradeBot 打包/验证脚本。
+- FastTrade E2E：当前 release 只有 `fasttrade/lib/access-sdk.jar`，没有 `fasttrade/bin/fasttrade-tradebot`；190 旧 `/opt/quantlink/fasttrade/bin` 也只有 start/run/stop 脚本，没有 tradebot 二进制；`verify-release.sh` 仍是旧脚本。需要先补 TradeBot 打包/验证脚本。
 - data timers 已 enable 但 inactive；配置未就绪前不要 start。
 - CTP VenueSession 4100/4110 实盘验证：等交易时段。
 - 24h soak 最终 PASS：需要新的完整交易日窗口。
