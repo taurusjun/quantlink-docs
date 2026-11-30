@@ -65,13 +65,13 @@ local bash -n deploy.sh / gen_contract_cpp.sh OK
 ## 未决问题
 
 - V4 范围：`quantlink-fasttrade` = Access + TradeBot；当前只有 `access-sdk`；TradeBot 尚未设计/实现；不恢复 `4c25b17` 删除的 Java MVP；FastTrade E2E 等设计后再做。
-- 146 全量索引在 8GB 机器 OOM；已索引主代码 `146/3`，`146/2` 未索引。
+- 146 全量 root 索引在 8GB 机器 OOM；已索引 `146/3`，以及 `146/2` 的 `TradeBot`、`bld`、`dalong`；`146/2` 的 `usr/opt/includeBak` 未索引。
 - `quantlink-fin` 仍有原先未跟踪的 `.archify` 生成目录，已原样保留。
 
 ## 下一步
 
 1. FastTrade TradeBot 设计/实现后再做 E2E。
-2. 需要时按子目录索引 `146/2`。
+2. 如需要，再按子目录索引 `146/2/usr`、`opt`、`includeBak`；主代码已覆盖。
 3. CTP VenueSession / 24h soak / SimShengli 等窗口。
 4. 更新版本矩阵和 STATUS。
 

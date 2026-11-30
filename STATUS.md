@@ -19,6 +19,7 @@
 - data timers 已 start；下次触发 2026-12-01 06:15 / 08:30 / 08:45 / 20:30 / 20:45。
 - `quantlink-data` SQL migration 打包修复：`QUANTLINK_DATA_SQL_DIR`，wheel force reinstall。
 - 146/3 codegraph 索引完成：12,274 files / 233,297 nodes / 500MB。
+- 146/2 子目录索引完成：TradeBot 520 files / bld 4,822 / dalong 3,377。
 
 ## V4 范围
 
@@ -32,7 +33,7 @@
 - CTP VenueSession 4100/4110 实盘验证：等交易时段。
 - 24h soak 最终 PASS：需要新的完整交易日窗口。
 - SimShengli 平仓账本归属：等开盘后复测。
-- 146 全量 index：8GB 机器上 OOM；已索引主代码 `146/3`，`146/2` 未索引。
+- 146 全量 root index：8GB 机器上 OOM；已索引 `146/3` 和 `146/2` 的 `TradeBot/bld/dalong`；`146/2` 的 `usr/opt/includeBak` 未索引。
 
 ## 各 repo 状态
 
@@ -51,7 +52,7 @@
 ## 下一步
 
 1. FastTrade TradeBot 设计/实现后再做 E2E。
-2. 需要时再索引 `146/2`（按子目录拆分，避免 OOM）。
+2. 如需要，再按子目录索引 `146/2/usr`、`opt`、`includeBak`；主代码已覆盖。
 3. CTP VenueSession / 24h soak / SimShengli 等窗口。
 4. 更新版本矩阵和 handoff。
 
@@ -68,6 +69,9 @@ local: deploy.sh / gen_contract_cpp.sh bash -n OK
 190:   data gate night OK
 190:   data timers active
 146/3: codegraph status 12,274 files
+146/2/TradeBot: 520 files
+146/2/bld: 4,822 files
+146/2/dalong: 3,377 files
 ```
 
 不要把凭据、完整日志、CSV 或原始 CTP 行写进本文件。
