@@ -21,6 +21,7 @@
 - 146/3 codegraph 索引完成：12,274 files / 233,297 nodes / 500MB。
 - 146/2 子目录索引完成：TradeBot 520 files / bld 4,822 / dalong 3,377。
 - quantlink-fin codegraph 重建完成：775 files / 28,378 nodes / 47,003 edges / 69MB；SimpleHedgingStrategy 查询正常。
+- backup/home/hft codegraph：tbadmin 140 files、tbadmin_agent 249、tbadmin-py 153、TBMonitor 158、py 11、tbdata_py 2；HftManager 查询正常。
 
 ## V4 范围
 
