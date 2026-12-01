@@ -8,6 +8,7 @@
 - ORS 代码整理：`005-ors-code-cleanup.md`
 - 数据任务：`006-script-tasks.md`
 - TradeBot 设计依据：`007-tradebot-design-basis.md`
+- PairwiseArbStrategy 研究：`008-pairwise-arb-strategy-research.md`
 - ORS 实施计划：`plans/2026-11-26-ors-implementation.md`
 - ORS 基线比较：`ref/001-ors-baseline-comparison.md`
 - Deploy 当前设计：`deploy/version-matrix.md`
