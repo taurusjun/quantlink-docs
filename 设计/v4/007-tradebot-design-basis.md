@@ -69,10 +69,18 @@ ClientRegisterResponse
 TradeBot 设计主要使用：
 
 ```text
-OrsRequest  -> 新单/撤单
+OrsRequest  -> 新单/撤单（accountId 由 AccessClient 填充）
 OrsResponse -> 确认、成交、拒绝、错误
-ClientRegister -> clientId 注册
+ClientRegister -> clientId 注册（AccessClient 内部）
 SessionEvent -> ORS 会话状态
+```
+
+TradeBot 不消费：
+
+```text
+AccountQuery
+AccountSnapshot
+PositionSnapshot
 ```
 
 ### 3.2 OrsRequest 关键字段
@@ -86,7 +94,11 @@ quantity / quantityFilled / disclosedQty / price / timestamp
 accountId / transactionType / exchangeType / strategyId
 ```
 
-`OrderID` 是账户级订单关联键，不是 v3 的 `orderRef`。
+`OrderID` 是 ORS 订单关联键，不是 v3 的 `orderRef`。
+
+`accountId` 只由 `AccessClient` 填入 ORS 请求；Strategy / `OrderIntent` 不携带账户字段。`accountLabel` 是 TradeBot 执行标签，不是 CTP 账户。
+
+TB 领域统一使用 `clientOrderId`；wire 字段是 `OrsRequest.orderId`；不新增 `orsOrderId`。
 
 ### 3.3 已知契约冲突
 
@@ -149,9 +161,10 @@ v4 状态所有权：
 | 账户级订单 map | ORS |
 | 订单状态、撤单、终态 | ORS |
 | RMS、撤单计数、预扣 | ORS |
-| 账户/持仓 venue fact | ORS |
+| 账户/持仓 venue fact | ORS（TradeBot 不消费） |
 | Aeron 请求/响应关联 | SDK |
 | OrderID 分配 | SDK（公司 Connector 语义） |
+| TB 执行标签 | TradeBotApp.accountLabel（不是 CTP 账户） |
 | 策略订单视图 | TradeBot |
 | 策略 PnL / 信号 | TradeBot |
 | 订单历史/读模型 | LocalAgent/ReadModel（待确认） |
@@ -162,6 +175,9 @@ v4 状态所有权：
 - ORS 的订单 map 是账户级内存状态，不是 SDK 或 TradeBot 的账本。
 - SDK 不持有订单状态。
 - TradeBot 只保留策略视图，不能复制一份通道订单权威。
+- TradeBot 不订阅 `AccountSnapshot` / `PositionSnapshot`，不做账户持仓、资金、保证金、账户 PnL、账户风险、账户对账。
+- CTP 账户级风控由 ORS RMS 负责；TradeBot 只做策略级风险。
+- `accountLabel` 是 TradeBot 执行标签，不是 CTP 账户；`AccessClient` 使用自己的 ORS 注册配置，不从 `accountLabel` 推导账户。
 - v4 没有确定 LocalAgent/ReadModel 的持久化模型；TradeBot 若要跨重启恢复策略状态，必须单独设计。
 
 来源：`001-v4-architecture.md` §9；`003-ors-v4.md` §4.4、§4.5；`004-ors-sdk.md` §3、§5。
@@ -220,9 +236,10 @@ ORS 不负责：
 2. `OrderID` 在进程重启和交易日切换时是否重置；与原始 `tb_origin` 语义如何对齐。
 3. ORS 订单 map 的恢复策略：完全依赖公司 ORS，还是需要 TradeBot 读模型补偿。
 4. TradeBot 策略状态是否持久化；持久化到哪里，是否允许反写交易状态。
-5. 多策略的隔离级别：同进程、每策略进程，还是每账户进程。
+5. 多策略隔离级别：已决定一进程一 ORS 实例；同进程 N 个 StrategyRuntime；多账户 = 多进程；不做账户级聚合。
 6. LocalAgent/ReadModel 是否进入首版；不进入时如何保证运维可见性。
 7. v3 L2 文档全部标记为历史，禁止作为当前实现基线。
+8. TradeBot 不消费 `AccountSnapshot` / `PositionSnapshot`；CTP 账户级风控由 ORS RMS 负责。
 
 ## 9. 来源索引
 

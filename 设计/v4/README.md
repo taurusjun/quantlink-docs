@@ -9,8 +9,10 @@
 - 数据任务：`006-script-tasks.md`
 - TradeBot 设计依据：`007-tradebot-design-basis.md`
 - PairwiseArbStrategy 研究：`008-pairwise-arb-strategy-research.md`
+- TradeBot StrategyRuntime 目标架构：`009-tradebot-strategy-runtime-design.md`
 - ORS 实施计划：`plans/2026-11-26-ors-implementation.md`
 - ORS 基线比较：`ref/001-ors-baseline-comparison.md`
+- Pairwise 业务表与 tb 映射：`ref/002-pairwise-business-tb-mapping.md`
 - Deploy 当前设计：`deploy/version-matrix.md`
 - 日志当前设计：`logging/`
 - SimVenue 当前设计：`simvenue/`
@@ -31,6 +33,7 @@ TradeBot + 多策略
 ORS 持有订单状态、RMS、账户/持仓和撤单语义
 SDK 只做 Aeron、消息关联和 orderID
 L2 取消
-TradeBot 多策略和策略级订单视图保持不变
+TradeBot 只保留策略级订单/成交/仓位/PnL/风险，不读取 CTP 账户/持仓
+TradeBot 的 ACCOUNT 只是执行标签，不是 CTP 账户
 LocalAgent 数据获取待确认
 ```

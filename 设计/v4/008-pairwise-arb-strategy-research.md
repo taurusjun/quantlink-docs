@@ -337,6 +337,8 @@ if (ShouldFlat(response))
 | 控制信号 | stop、squareoff、end-time |
 | 时间 | 当前时间、交易时段、收盘前 3 分钟/1 分钟 |
 
+这里的“配置”是 `tb_origin` 的旧 model/control/StrategyConfig 字段。新系统不做 PairArb 配置形式优化，继续沿用这些字段和文件形式；后面的 `PairConfig` 只是内部解析对象，不是新的外部配置协议。
+
 ### 4.2 输出
 
 | 输出 | 内容 |
@@ -351,6 +353,8 @@ if (ShouldFlat(response))
 | 日志 | TBLOG、ALOG |
 
 策略输出是订单意图，不是成交；成交权威在 ORS。
+
+这里第二条腿的 `CROSS` 是订单类型（IOC），不是 model 里的 `CROSS` 数值。基础 PairArb 的对冲价格偏移用 `SLOP`，不要用 model 的 `CROSS 3` 调对冲价。
 
 ### 4.3 当前状态标志
 
@@ -419,7 +423,8 @@ STOPPED / DEACTIVE
 
 ### 4.4 订单状态
 
-`ExecutionStrategyStructs.h:20-33`：
+订单状态不能直接沿用 `tb_origin` 的 `OrderStatus`。
+`ExecutionStrategyStructs.h:20-33` 里的：
 
 ```text
 NEW_ORDER
@@ -435,16 +440,210 @@ TRADED
 INIT
 ```
 
-当前没有单独的 `PARTIALLY_FILLED`，部分成交通过 `m_openQty`、`m_doneQty` 和 `TRADE_CONFIRM` 表达。迁移到 Java 时建议显式增加：
+只是 C++ 策略对象的本地视图，不是 ORS v4 的 wire 状态，也不是订单权威。
+
+v4 必须分成三层：
+
+#### 4.4.1 ORS 内部状态
 
 ```text
-PENDING_NEW
+OrderInfo
+m_ordLocalMap
+m_ordExchMap
+Qty / openQty
+orderSent
+```
+
+这些由 ORS 持有：
+
+```text
+订单 map、撤单、终态、RMS、预扣
+```
+
+TradeBot 不复制这层状态，不把 `OrderInfo` 当作策略状态。
+
+#### 4.4.2 Wire 事件
+
+contract 只暴露 `ResponseType` 事件：
+
+```text
+NEW_ORDER_CONFIRM
+NEW_ORDER_FREEZE
+MODIFY_ORDER_CONFIRM / PENDING / REJECT
+CANCEL_ORDER_CONFIRM / PENDING / REJECT
+TRADE_CONFIRM
+ORDER_ERROR
+ORS_REJECT
+RMS_REJECT
+BUSINESS_REJECT
+SIM_REJECT
+ORDERS_PER_DAY_LIMIT_REJECT
+ORDERS_PER_DAY_LIMIT_WARNING
+ORDER_EXPIRED
+STOP_LOSS_WARNING
+NULL_RESPONSE
+```
+
+`ResponseType` 是事件，不是 canonical 状态。
+contract 不提供 `OrderStatus`、`CancelState`、`filledQty`、`remainingQty`。
+
+#### 4.4.3 TradeBot 策略订单视图
+
+Pairwise 只维护派生的 `OrderView`：
+
+```text
+SUBMITTED
 ACKED
 PARTIALLY_FILLED
 FILLED
-PENDING_CANCEL
+CANCEL_PENDING
 CANCELED
+CANCEL_REJECTED
 REJECTED
+EXPIRED
+FROZEN
+```
+
+`OrderView` 字段：
+
+```text
+orderId
+clientOrderId
+strategyId
+legId
+symbol
+side
+orderQty
+cumulativeFilledQty
+remainingQty
+state
+lastResponseType
+lastExchangeOrderId
+lastEventSequence
+```
+
+状态推导：
+
+| ResponseType | OrderView 动作 |
+|---|---|
+| `NEW_ORDER_CONFIRM` | `ACKED` |
+| `TRADE_CONFIRM` | `filled += quantity`；部分成交或 `FILLED` |
+| `CANCEL_ORDER_PENDING` | `CANCEL_PENDING` |
+| `CANCEL_ORDER_CONFIRM` | `CANCELED`，已成交部分保留 |
+| `CANCEL_ORDER_REJECT` | 恢复之前状态，原订单继续有效 |
+| `ORDER_ERROR` | `REJECTED` |
+| `ORS_REJECT` / `RMS_REJECT` | `REJECTED` |
+| `BUSINESS_REJECT` / `SIM_REJECT` | `REJECTED` |
+| `ORDERS_PER_DAY_LIMIT_REJECT` | `REJECTED` |
+| `ORDERS_PER_DAY_LIMIT_WARNING` | 只告警，不改状态 |
+| `ORDER_EXPIRED` | `EXPIRED` |
+| `NEW_ORDER_FREEZE` | `FROZEN` |
+| `MODIFY_*` | 当前 ORS 不支持，按拒绝处理 |
+| `STOP_LOSS_WARNING` | 只告警 |
+| `NULL_RESPONSE` | 忽略 |
+
+关键语义：
+
+```text
+NEW_ORDER_CONFIRM.quantity
+  = 原始委托数量
+
+TRADE_CONFIRM.quantity
+  = 本次成交数量
+
+CANCEL_ORDER_CONFIRM.quantity
+  = 撤单路径相关数量，不能统一当作 filledQty
+```
+
+因此：
+
+```text
+remainingQty = orderQty - cumulativeFilledQty
+```
+
+不能用 `response.quantity` 直接当成交量或剩余量。
+
+当前 ORS 的实现语义：
+
+- `CANCEL_ORDER_REJECT` 只从 `OnErrRtnOrderAction` 产生一次。
+- 撤单拒绝后原订单继续有效。
+- `TRADE_CONFIRM` 是成交事件，不是终态。
+- 全部成交由累计成交量达到 `orderQty` 推断。
+- 当前 ORS 不发送 `CANCEL_ORDER_PENDING`。
+- 当前 ORS 不支持 Modify。
+- `AllTraded` 不单独发终态响应。
+
+#### 4.4.4 FillLedger
+
+订单状态和成交账本必须分开：
+
+```text
+OrderView   ：订单当前状态
+FillLedger  ：实际成交事实
+```
+
+`FillLedger` 至少记录：
+
+```text
+orderId
+legId
+exchangeTradeId
+fillQty
+fillPrice
+timestamp
+eventSequence
+```
+
+原因：
+
+- `TRADE_CONFIRM` 可能重复或乱序。
+- 订单被拒绝前可能已有部分成交。
+- 撤单后仍可能有迟到成交。
+- `CANCEL_ORDER_REJECT` 不能丢掉已有成交。
+
+当前 `OrsResponse` 没有独立 `tradeId`，Java 侧需要 SDK/Aeron envelope 提供单调事件序号，或使用订单号加交易所回报序号做幂等。
+
+补充：`tb_origin` 的 `ResponseMsg` 确实有 `ExchangeTradeId` 字段：
+
+```text
+tb_origin/tbsrc/hftbase/CommonUtils/include/orderresponse.h:459
+```
+
+但 CTP 路径不可依赖这个字段：
+
+- 公司 ORS 的 `OnRtnTrade` 没有填充 `ExchangeTradeId`
+- `ResponseMsgSerializer::serialize` 没有序列化它
+- v4 `OrsResponse` contract 没有该字段
+
+所以不能把 `tb_origin` 的 `ExchangeTradeId` 当作 Java `FillLedger` 的可靠唯一键。成交去重应优先使用 SDK/Aeron envelope 的单调事件序号；如果暂时没有序号，只能退化为 `orderId + responseType + timestamp + price + quantity`，并明确其误判风险。
+
+#### 4.4.5 Pairwise 的 ShouldHedge
+
+`tb_origin` 依赖：
+
+```cpp
+pOrder->m_status == TRADED
+```
+
+Java 版改为：
+
+```text
+leg1OrderView.cumulativeFilledQty >= leg1OrderView.orderQty
+```
+
+或：
+
+```text
+leg1OrderView.state == FILLED
+```
+
+规则：
+
+```text
+部分成交 -> 只对冲已成交部分
+全部成交 -> 进入 Hedge
+CANCEL_ORDER_REJECT -> 原订单仍有效，不能认为第一腿没了
+TRADE_CONFIRM 先于 NEW_ORDER_CONFIRM -> 先建视图，后补 ACK
 ```
 
 ## 5. 重要判断
@@ -896,7 +1095,8 @@ leg1 fill
 │  click marker: inputs, thresholds, rule, output    │
 ├────────────────────────────────────────────────────┤
 │ Audit / Reconciliation                             │
-│  strategy events vs ORS vs broker/CTP statement    │
+│  strategy events vs ORS orders/trades              │
+│  CTP account statement: outside TradeBot           │
 └────────────────────────────────────────────────────┘
 ```
 
@@ -904,7 +1104,7 @@ leg1 fill
 
 1. 不可变事件日志：追加写、序号、时间戳、哈希链。
 2. 决策解释：每次报价/对冲记录输入快照、阈值、比较结果、输出订单。
-3. 订单-成交-仓位三方对账：TradeBot 事件、ORS 订单、CTP/柜台成交与持仓。
+3. 订单-成交对账：TradeBot 事件 vs ORS 订单/成交。CTP 账户持仓、资金和账户级 PnL 对账不在 TradeBot，由 ORS/运维负责。
 4. PnL 归因：spread 捕获、对冲滑点、手续费、基差/月差、未对冲敞口。
 5. 回放：从事件日志重放，得到与当时一致的决策和状态。
 6. 独立只读接口：第三方不进入生产系统，只读事件流和审计报表。
@@ -949,7 +1149,9 @@ domain/
     Inventory
     Exposure
     RiskState
-    OrderState
+    OrderView
+    OrderViewState
+    FillLedger
   decision/
     QuoteDecision
     HedgeDecision
@@ -976,6 +1178,8 @@ domain/
 
 核心对象：
 
+`PairConfig` 是内部解析模型，不是新的外部配置格式。外部配置仍然来自旧 `model/control/StrategyConfig`；新系统只把它解析成 typed object。
+
 ```java
 record PairConfig(
     String strategyId,
@@ -1000,11 +1204,36 @@ record Inventory(
     long leg2PendingSell
 ) {}
 
+record OrderView(
+    OrderId orderId,
+    LegId leg,
+    long orderQty,
+    long cumulativeFilledQty,
+    long remainingQty,
+    OrderViewState state,
+    ResponseType lastResponseType,
+    long version
+) {}
+
+record FillLedger(
+    OrderId orderId,
+    LegId leg,
+    List<Fill> fills
+) {}
+
+record Fill(
+    String exchangeTradeId,
+    long qty,
+    double price,
+    long eventSequence
+) {}
+
 record PairState(
     Phase phase,
     SpreadState spread,
     Inventory inventory,
-    Map<OrderId, OrderState> orders,
+    Map<OrderId, OrderView> orders,
+    Map<OrderId, FillLedger> fills,
     RiskState risk
 ) {}
 
@@ -1043,7 +1272,7 @@ public interface PairwiseStrategy {
 |---|---|
 | `ExecutionStrategy` / `ExtraStrategy` 继承 | `PairwiseStrategy` + `LegState` 组合 |
 | `m_firstStrat` / `m_secondStrat` | `LegState leg1` / `LegState leg2` |
-| `m_ordMap` / `m_totalOrderMap` | `OrderRepository` / `OrderState` |
+| `m_ordMap` / `m_totalOrderMap` | `OrderView` / `FillLedger` |
 | `m_simConfig` 全局当前指针 | 显式 `PairConfig` / `StrategyContext` |
 | `daily_init` 文件 | `StateSnapshot` + 事件日志 |
 | `m_INDCallBack -> SetTargetValue -> SendOrder` 隐式虚调用 | `onMarketData -> QuotePolicy -> OrderIntent` 显式链路 |
@@ -1051,7 +1280,11 @@ public interface PairwiseStrategy {
 | `m_tvar` / `tValue` | `ExternalOffsetPort` |
 | `m_ordType CROSS` | `OrderType.HEDGE_MARKETABLE_LIMIT` |
 
+`daily_init` 是状态迁移源，不是配置，也不包含 open orders。新系统可以把它导入 `strategy_daily_state` / `strategy_daily_init_snapshot`；`tb_origin` 本身没有 open order 重启恢复。
+
 ### 9.4 状态机
+
+#### 9.4.1 策略状态机
 
 ```text
 BOOTSTRAP
@@ -1078,6 +1311,76 @@ QUOTING/HEDGING -> DEACTIVATED -> REVERSING -> STOPPED
 | QUOTING/HEDGING | end-time | 到收盘 | FLATTING | 撤单/平敞口 |
 | QUOTING/HEDGING | spread break | 超过 AVG_SPREAD_AWAY | DEACTIVATED | 停止/反向处理 |
 | HEDGING | leg2 reject | 非流控错误 | FLATTING | 平第一条腿 |
+
+#### 9.4.2 OrderView 状态机
+
+`OrderView` 是 ORS 事件的派生视图，不是订单权威。
+
+```text
+SUBMITTED
+  -> ACKED              NEW_ORDER_CONFIRM
+  -> REJECTED           ORDER_ERROR / ORS_REJECT / RMS_REJECT ...
+
+ACKED
+  -> PARTIALLY_FILLED   TRADE_CONFIRM，累计成交 < orderQty
+  -> FILLED             TRADE_CONFIRM，累计成交 >= orderQty
+  -> CANCEL_PENDING     本地发撤单 / CANCEL_ORDER_PENDING
+  -> FROZEN             NEW_ORDER_FREEZE
+
+PARTIALLY_FILLED
+  -> PARTIALLY_FILLED   TRADE_CONFIRM
+  -> FILLED             累计成交 >= orderQty
+  -> CANCEL_PENDING     本地发撤单
+  -> EXPIRED            ORDER_EXPIRED
+
+CANCEL_PENDING
+  -> CANCELED           CANCEL_ORDER_CONFIRM
+  -> CANCEL_REJECTED    CANCEL_ORDER_REJECT
+  -> FILLED             TRADE_CONFIRM，累计成交 >= orderQty
+
+CANCEL_REJECTED
+  -> 之前的有效状态     原订单继续有效
+```
+
+| 当前 | 事件 | 下一状态 | 动作 |
+|---|---|---|---|
+| SUBMITTED | `NEW_ORDER_CONFIRM` | ACKED | 记录 ACK |
+| SUBMITTED/ACKED | `TRADE_CONFIRM` | PARTIALLY_FILLED / FILLED | 累计成交量，更新 FillLedger |
+| ACKED/PARTIALLY_FILLED | 本地撤单或 `CANCEL_ORDER_PENDING` | CANCEL_PENDING | 记录撤单请求 |
+| CANCEL_PENDING | `CANCEL_ORDER_CONFIRM` | CANCELED | 保留已成交部分 |
+| CANCEL_PENDING | `CANCEL_ORDER_REJECT` | 恢复之前状态 | 原订单继续有效，不能标记 REJECTED |
+| SUBMITTED/ACKED | `ORDER_ERROR` / `ORS_REJECT` / `RMS_REJECT` | REJECTED | 记录错误码 |
+| 任意未终态 | `ORDER_EXPIRED` | EXPIRED | 记录过期 |
+| SUBMITTED/ACKED | `NEW_ORDER_FREEZE` | FROZEN | 等待后续状态 |
+
+两个必须支持的边界：
+
+```text
+TRADE_CONFIRM 先于 NEW_ORDER_CONFIRM
+  -> 先创建 OrderView 和 FillLedger
+  -> 后收到 ACK 时补 ACKED 标记
+
+CANCEL_ORDER_REJECT
+  -> 恢复之前状态
+  -> 不删除订单
+  -> 不清空已成交 FillLedger
+```
+
+Pairwise 的 `ShouldHedge`：
+
+```java
+boolean leg1Filled(OrderView leg1) {
+    return leg1.cumulativeFilledQty() >= leg1.orderQty();
+}
+```
+
+不能使用：
+
+```java
+leg1.state() == TRADED
+```
+
+因为 ORS 不发送 canonical `TRADED`。
 
 ### 9.5 TDD
 
@@ -1113,13 +1416,22 @@ StateMachineTest
   - 收盘 -> FLATTING
   - leg2 reject -> FLATTING
 
-OrderLifecycleTest
-  - NEW -> ACK -> PARTIAL -> FILLED
-  - CANCEL / REJECT
-  - 乱序/重复/延迟回报
+OrderViewTest
+  - SUBMITTED -> ACKED
+  - TRADE_CONFIRM 先于 NEW_ORDER_CONFIRM
+  - 重复 TRADE_CONFIRM 不重复加仓
+  - 累计成交 == orderQty 才 FILLED
+  - CANCEL_ORDER_REJECT 恢复之前状态
+  - CANCEL_ORDER_CONFIRM 保留已成交部分
+  - ORDER_ERROR 后保留已有 FillLedger
+
+HedgeTriggerTest
+  - leg1 部分成交不提前全量对冲
+  - leg1 cumulativeFilled == orderQty -> ShouldHedge
+  - CANCEL_ORDER_REJECT 后 leg1 仍可继续成交
 
 ReplayTest
-  - 用历史事件回放，状态和订单意图一致
+  - 用历史事件回放，OrderView 和订单意图一致
 ```
 
 TDD 顺序：
@@ -1131,8 +1443,8 @@ TDD 顺序：
 4. QuotePolicy
 5. HedgePolicy
 6. RiskPolicy
-7. StateMachine
-8. OrderLifecycle
+7. OrderView / FillLedger
+8. StateMachine
 9. PairwiseStrategy 编排
 10. Replay / Shadow / SimNow
 ```
