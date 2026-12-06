@@ -36,7 +36,7 @@ TradeBot + 多策略（L3）
 - 不再有 `TradingChannel`、`OrderRegistry`、`FillLedger`、平仓预扣。
 - **ORS 是订单状态权威**。
 - SDK 只做 Aeron、消息关联和 OrderID 分配，不维护订单状态。
-- TradeBot 保留策略级订单视图、`OrderIDStrategyMap`、`OrderStats` 和策略 PnL。
+- TradeBot 保留策略级订单视图、`clientOrderId -> strategyId` 路由和策略 PnL。
 - LocalAgent 数据源/保留策略尚未确认，不进入交易主链路。
 
 来源：`001-v4-architecture.md` §3、§6、§7、§9。
@@ -183,7 +183,7 @@ TradeBot 保留：
 
 - 多策略运行
 - `clientOrderId -> strategyId` 路由（`009` §3.4）
-- 策略级 `OrderStats` / `OrderMap`
+- 策略级订单视图（`Order` + `OrderState`）
 - `ORSCallBack` 状态处理
 - 策略级 PnL 和信号
 

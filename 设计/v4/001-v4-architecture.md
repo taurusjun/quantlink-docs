@@ -28,8 +28,8 @@
    SDK 只负责 Aeron、消息编解码、请求/响应关联、断线重连和 orderID 分配；
    SDK 不维护订单状态。
 
-5. TradeBot + 多策略框架保持 tb_origin 设计不变。
-   OrderStats、OrderIDStrategyMap、策略级订单视图继续留在 TradeBot。
+5. TradeBot + 多策略框架的对外边界沿用 tb_origin：订单归属、策略级订单视图继续留在 TradeBot。
+   内部对象模型已由 `009`/`010` 重设计（策略自持账本、`clientOrderId -> strategyId` 路由），不再「保持不变」。
 
 6. LocalAgent 的数据获取逻辑不在本设计定稿，单独确认。
 ```
@@ -68,8 +68,8 @@
 
 ```text
 TradeBot + 多策略（L3）
-  ├─ StrategyRuntime
-  ├─ OrderStats / OrderIDStrategyMap
+  ├─ 策略实例（自持订单/成交/仓位/PnL）
+  ├─ clientOrderId -> strategyId 路由
   └─ 策略级订单视图
         |
         v
@@ -235,10 +235,9 @@ ORSCallBack(ResponseMsg)
 TradeBot 继续维护：
 
 ```text
-OrderStats
-m_ordMap
-m_bidMap / m_askMap
-OrderIDStrategyMap
+策略订单视图（Order + OrderState）
+leg A 报价单 / leg B 对冲单
+clientOrderId -> strategyId 路由
 ```
 
 SDK 不替 TradeBot 决定订单状态。
@@ -254,13 +253,14 @@ FastTrade 使用 Java 实现，见 `004-ors-sdk.md`；SDK 独立工程，不放�
 
 ## 7. TradeBot 与多策略
 
-保持不变：
+对外边界不变：
 
-- tb_origin 的 `Strategies/*`
-- 多策略运行和 `OrderIDStrategyMap`
-- 策略级 `OrderStats` / `OrderMap`
+- 多策略运行，一进程一 ORS 实例
+- `clientOrderId -> strategyId` 路由（`009` §3.4）
+- 策略级订单视图、PnL 和信号计算留在 TradeBot
 - `ORSCallBack` 状态处理
-- 策略级 PnL 和信号计算
+
+tb_origin 的全局指针、布尔状态标志、`OrderStats` 等内部结构不作为实现约束；对象映射见 `010` §11。
 
 删除的只是 v3 L2 的通道订单状态和预扣，不是 TradeBot 的策略订单视图。
 

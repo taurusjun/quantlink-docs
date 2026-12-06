@@ -168,7 +168,7 @@ OrderID = clientId * ORDERID_RANGE + orderCount++
 - `clientId` 必须唯一，不能只用进程内计数器
 - `orderCount` 到达 `ORDERID_RANGE` 时必须换新的 `clientId`，不能回绕复用
 - OrderID 是请求/回报关联键，不是订单状态
-- FastTrade 的 `OrderIDStrategyMap` 继续按 OrderID 归属策略
+- FastTrade 用 `clientOrderId -> strategyId` 路由归属策略（`009` §3.4）
 
 `tb_origin` 的 `clientId` 来自 Connector 的 ClientStore。v4 没有 SHM ClientStore，所以需要等价的 Aeron 注册机制：
 
@@ -318,7 +318,7 @@ OrsConfig（账户级，不按交易所分 channel）
 
 - 不复用 `ChannelConfig` 的按交易所路由
 - 一个 OrsClient 对应一个账户/ORS
-- FastTrade 的策略订单视图和 `OrderIDStrategyMap` 保留
+- FastTrade 的策略订单视图和 `clientOrderId -> strategyId` 路由保留
 - 不保留 v3 `OrderUpdate` / `CancelState` 作为 SDK 公共 API
 
 ---

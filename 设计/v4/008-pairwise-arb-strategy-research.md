@@ -1131,6 +1131,8 @@ C. Java 只做壳，C++ 继续跑策略：适合只换运维/可视化，不适�
 
 ### 9.2 包结构
 
+> 本节是 009/010 定稿前的研究草案。账本归属与 SPI 已由 `009`/`010` 确定：策略实例是订单/成交/仓位/PnL 的唯一写者，不设 `StrategyRuntime`，策略不返回 `StrategyDecision`，PnL/敞口公式内联在 `Position`/`PnlBook`。下面的包结构只保留与 010 一致的部分。
+
 ```text
 domain/
   model/
@@ -1143,7 +1145,6 @@ domain/
     ExecutionEvent
     OrderIntent
   state/
-    PairState
     LegState
     SpreadState
     Inventory
@@ -1155,16 +1156,13 @@ domain/
   decision/
     QuoteDecision
     HedgeDecision
-    StrategyDecision
   policy/
     SpreadModel
     QuotePolicy
     HedgePolicy
     RiskPolicy
   service/
-    PairwiseStrategy
-    ExposureCalculator
-    PnlCalculator
+    PairArbStrategy
   port/
     MarketDataPort
     OrderGatewayPort
@@ -1172,7 +1170,6 @@ domain/
     AuditPort
     StateStorePort
   runtime/
-    StrategyRuntime
     EventLoop
 ```
 
@@ -1228,17 +1225,7 @@ record Fill(
     long eventSequence
 ) {}
 
-record PairState(
-    Phase phase,
-    SpreadState spread,
-    Inventory inventory,
-    Map<OrderId, OrderView> orders,
-    Map<OrderId, FillLedger> fills,
-    RiskState risk
-) {}
-
 record OrderIntent(
-    String clientOrderId,
     LegId leg,
     Side side,
     OrderType type,
@@ -1248,21 +1235,20 @@ record OrderIntent(
     String decisionId,
     String hedgeGroupId
 ) {}
-
-record StrategyDecision(
-    PairState next,
-    List<OrderIntent> orders,
-    List<AuditEvent> audit
-) {}
 ```
 
-策略接口：
+`clientOrderId` 不由策略生成，由 `ExecutionCommandGateway` 分配（`009` §8）。
+
+策略接口（与 `009` §4 一致，回调返回 `void`，策略自己更新账本）：
 
 ```java
-public interface PairwiseStrategy {
-    StrategyDecision onMarketData(MarketTick tick, PairState state);
-    StrategyDecision onExecutionEvent(ExecutionEvent event, PairState state);
-    StrategyDecision onControl(ControlEvent event, PairState state);
+public interface PairArbStrategy {
+    void onStart(StrategyStartContext ctx);
+    void onMarketData(MarketDataEvent event);
+    void onExecutionEvent(ExecutionEvent event);
+    void onTimer(TimerEvent event);
+    void onControl(ControlEvent event);
+    StrategyHealth health();
 }
 ```
 
@@ -1270,9 +1256,9 @@ public interface PairwiseStrategy {
 
 | C++ | Java |
 |---|---|
-| `ExecutionStrategy` / `ExtraStrategy` 继承 | `PairwiseStrategy` + `LegState` 组合 |
+| `ExecutionStrategy` / `ExtraStrategy` 继承 | `PairArbStrategy` + `LegState` 组合 |
 | `m_firstStrat` / `m_secondStrat` | `LegState leg1` / `LegState leg2` |
-| `m_ordMap` / `m_totalOrderMap` | `OrderView` / `FillLedger` |
+| `m_ordMap` / `m_totalOrderMap` | 策略内 `OrderBook` / `LegFillLedger` |
 | `m_simConfig` 全局当前指针 | 显式 `PairConfig` / `StrategyContext` |
 | `daily_init` 文件 | `StateSnapshot` + 事件日志 |
 | `m_INDCallBack -> SetTargetValue -> SendOrder` 隐式虚调用 | `onMarketData -> QuotePolicy -> OrderIntent` 显式链路 |
@@ -1445,7 +1431,7 @@ TDD 顺序：
 6. RiskPolicy
 7. OrderView / FillLedger
 8. StateMachine
-9. PairwiseStrategy 编排
+9. PairArbStrategy 编排
 10. Replay / Shadow / SimNow
 ```
 
@@ -1486,7 +1472,7 @@ Fake ORS / Fake Clock
 建议 Java 首版采用：
 
 ```text
-一个 PairwiseStrategy
+一个 PairArbStrategy
 两个 LegState
 SpreadModel
 QuotePolicy
@@ -1524,9 +1510,9 @@ Java 首版是要严格等价当前 tb_origin 的行为，
 | 报价触发 | `IndicatorCallBack -> SetTargetValue -> SendOrder` | `onMarketTick -> QuotePolicy` |
 | 顶层行情回调 | 只有第一腿 | 两腿都可显式订阅；由策略决定是否更新 EWMA |
 | 对冲触发 | ORS 回报 / `SendOrder` | 显式 `HedgePolicy` + 定时器 |
-| 状态 | 布尔标志 + 全局当前配置 | 显式状态机 + 不可变 `PairState` |
-| 订单 | `m_ordMap` / `m_totalOrderMap` | `OrderRepository` + 订单状态枚举 |
-| 持久化 | `daily_init` 文本文件 | 版本化快照 + 事件日志 |
+| 状态 | 布尔标志 + 全局当前配置 | 策略内部显式状态机（`Phase` / `StopStage`） |
+| 订单 | `m_ordMap` / `m_totalOrderMap` | 策略内 `OrderBook` + 单一 `OrderState` |
+| 持久化 | `daily_init` 文本文件 | `StateSnapshotStore`（`daily_init` + `posdetail`）+ `FactOutbox` |
 | 审计 | TBLOG/监控 | 不可变事件流 + 决策追踪 |
 | 多策略 | 全局 `m_simConfig` | `strategyId -> StrategyContext` |
 | 线程 | Connector 回调线程 | 单线程 EventLoop + 显式事件队列 |
