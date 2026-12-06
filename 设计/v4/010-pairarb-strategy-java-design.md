@@ -17,6 +17,7 @@ PairArbStrategy
 │  ├─ LegId
 │  ├─ InstrumentSpec
 │  ├─ MarketDataEvent latestMarket
+│  ├─ MarketDataEvent previousMarket
 │  └─ LegLedger
 │     ├─ OrderBook -> Order
 │     ├─ LegFillLedger -> Fill
@@ -135,7 +136,7 @@ record PairArbConfig(
 
 | 参数组 | 至少包含 |
 |---|---|
-| `QuoteParams` | `alpha`、`beginPlace`、`longPlace`、`shortPlace`、`beginRemove`、`longRemove`、`shortRemove`、`bidSize`、`askSize`、`bidMaxSize`、`askMaxSize`、`maxSize`、`maxQuoteLevel`、`supportingOrders`、`fixSize`、`fadeTicks`、`avgSpreadAway` |
+| `QuoteParams` | `alpha`、`beginPlace`、`longPlace`、`shortPlace`、`beginRemove`、`longRemove`、`shortRemove`、`bidSize`、`askSize`、`bidMaxSize`、`askMaxSize`、`maxSize`、`maxQuoteLevel`、`supportingOrders`、`fixSize`、`fadeTicks`、`avgSpreadAway`、`useInvisibleBook`、`useAheadPercent`、`aheadPercent`、`aheadSize` |
 | `HedgeParams` | `hedgeThreshold`、`slop`、`maxOpenHedgeOrders`、`minInterval` |
 | `RiskParams` | `rejectLimit`、`maxDrawdown`、`staleAfter` |
 | `SessionParams` | `endTime`、`endTimeAgg` |
@@ -168,12 +169,20 @@ void onCancelRejected(ClientOrderId id, String reason, Instant at);
 void onRejected(ClientOrderId id, String reason, Instant at);
 void onExpired(ClientOrderId id, Instant at);
 void mark(MarketDataEvent market);
+void updateQueue(MarketDataEvent market);
 long openQty(OrderPurpose purpose, Side side);
 int openCount(OrderPurpose purpose, Side side);
 boolean allTerminal();
 ```
 
-`recordSubmit` 只创建本地 `SUBMITTING` 订单，不发单。  
+`recordSubmit` 只创建本地 `SUBMITTING` 订单，不发单；同时初始化 `quantAhead/quantBehind`：
+
+```text
+price 等于对应盘口档价 -> quantAhead = 该档可见数量
+否则 -> quantAhead = 0
+quantBehind = 0
+```
+
 `PairArbStrategy` 先调用 `recordSubmit`，再调用网关；网关返回 `NotSent` 时把订单标记为本地拒绝。
 
 ## 5. 关键类型
@@ -298,6 +307,8 @@ offset
 type / duration
 state
 cancelAttempts
+quantAhead
+quantBehind
 createdAt / updatedAt / terminalAt
 ```
 
@@ -502,7 +513,7 @@ depthAskPrice:
 - `fixSize` 和 `bidQty/askQty` 必须同一单位；
 - `validBids/validAsks` 为 0 时，深度价无效，不报价；
 - `bidPx[i]` / `bidQty[i]` 对应 SDK `bids.get(i).price()` / `quantity()`；ask 同理；
-- 队列位置 `quantAhead` 留给后续版本。
+- 队列位置和 invisible-book 改善见 §6.1.2。
 
 ```text
 for level = 0 .. maxQuoteLevel - 1:
@@ -568,7 +579,7 @@ leg A 的 `level` 超出 `validBids/validAsks` 时跳过该档。
 - 同价已有订单时不重复发；
 - 到达方向上限时撤掉该方向全部 quote，不再追加；
 - `maxQuoteLevel = 3` 时，level 0/1/2 分别独立判断和报价；
-- v1 报价价使用 leg A 可见档 `bidA[level]/askA[level]`；`GetBidPrice_first/GetAskPrice_first` 的 invisible-book 改善不复制，因为 SDK 没有 `quantAhead`；
+- 报价价默认使用 leg A 可见档 `bidA[level]/askA[level]`；invisible-book 改善按 §6.1.2 的 `quantAhead` 条件处理；
 - 对冲在途不阻止 leg A 被动报价；只撤 leg A 的主动/平仓 CROSS/MATCH 单；
 - leg A 部分成交时，仅对冲已成交部分，剩余 quote 是否继续按仓位/价差规则处理。
 
@@ -611,6 +622,77 @@ q < 0:
 - `q` 与 `M` 必须同单位：`sendInLots` 时都用 lots，否则都用合约数量；
 - 数量受 `BID_SIZE/ASK_SIZE`、`BID_MAX_SIZE/ASK_MAX_SIZE`、`SUPPORTING_ORDERS` 限制；
 - 行情无效或 `Phase != QUOTING` 时不新增 leg A 报价。
+
+### 6.1.2 队列位置与 invisible book
+
+每笔 leg A quote 订单维护：
+
+```text
+quantAhead
+quantBehind
+```
+
+初始化：
+
+```text
+如果 order.price == bidA[level]（或 askA[level]）：
+  quantAhead = 该档可见数量
+否则：
+  quantAhead = 0
+
+quantBehind = 0
+```
+
+行情更新只处理 leg A：
+
+```text
+trade：
+  如果 tradePrice == order.price 且 side 匹配：
+    quantAhead = max(0, quantAhead - tradeQty)
+
+delete / modify：
+  diffQty = oldVisibleQty - newVisibleQty
+  如果 diffQty > 0：
+    按 ahead/behind 扣减
+  如果 diffQty < 0：
+    quantBehind += abs(diffQty)
+
+add：
+  quantBehind += addedQty
+```
+
+`oldVisibleQty` 来自 `Leg` 保存的上一笔盘口；SDK 没有逐笔 oldQuant，所以用前后盘口差分。
+
+invisible-book 价格改善：
+
+```text
+买方向：
+  if useInvisibleBook
+     && level > 0
+     && bidA[level] < bidA[level-1] - tickSize
+     && bidA[level] - legB.bid[0] + tickSize
+          <= effective - beginPlace
+     && 该价位已有订单
+     && quantAhead > lotSize:
+       price = bidA[level] + tickSize
+
+卖方向：
+  if useInvisibleBook
+     && level > 0
+     && askA[level] > askA[level-1] + tickSize
+     && askA[level] - legB.ask[0] - tickSize
+          >= effective + beginPlace
+     && 该价位已有订单
+     && quantAhead > lotSize:
+       price = askA[level] - tickSize
+```
+
+说明：
+
+- `quantAhead` 是聚合盘口估算，不是交易所真实逐单排队位置；
+- 改善后的价格仍必须满足价差/仓位/数量约束；
+- `useAheadPercent/aheadPercent/aheadSize` 用于撤单和队列质量判断，不影响上述基础价格改善条件；
+- 不做 TradeID 源头去重。
 
 ### 6.2 对冲：leg B
 
@@ -1026,13 +1108,16 @@ DB 成功、文件失败：
 18. `daily_init` 写出后能读回同样的净仓、均价、EWMA、carry、峰值。
 19. DB 更新成功、本地文件失败时 `dbUpdated=true`，不误报 `Written`。
 20. 未知 `clientOrderId` 成交进入 orphan，不更新仓位。
+21. `quantAhead` 初始化：挂单价等于盘口档价时取该档数量，否则为 0。
+22. 成交减少 `quantAhead`；delete/modify 按 ahead/behind 扣减；add 增加 `quantBehind`。
+23. invisible-book：只有 `useInvisibleBook`、`level > 0`、档位有空隙、价差仍满足、且 `quantAhead > lotSize` 时才改善一个 tick。
 
 ## 13. 范围边界
 
 本设计覆盖单配对：leg A 被动报价，leg B 主动对冲。
 
 - 订单数量小，`OrderBook` 只保留一个 `Map`；终态订单当日保留，保证迟到成交可幂等。
-- 行情使用 SDK 的 20 档盘口；leg A 按 `maxQuoteLevel=3` 逐档报价，leg B 深度价用 `FIX_SIZE`/`FADE_TICKS`；队列位置 `quantAhead` 的完整复刻不在本设计。
+- 行情使用 SDK 的 20 档盘口；leg A 按 `maxQuoteLevel=3` 逐档报价，leg B 深度价用 `FIX_SIZE`/`FADE_TICKS`；`quantAhead` 用聚合盘口估算，真实逐单排队位置不复刻。
 - 多配对、跨品种对冲比率、动态配对不在本设计。
 - 崩溃恢复不在本设计；盘中崩溃按人工对账处理。
 - 009 的共享 SPI 修订在后续文档进行，010 只定义 PairArb 的领域模型。
