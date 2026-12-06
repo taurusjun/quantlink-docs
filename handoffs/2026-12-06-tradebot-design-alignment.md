@@ -68,8 +68,9 @@ quantlink-fasttrade/
 ## 测试证据
 
 ```text
-命令: grep -rn "StrategyRuntime|StrategyDecision|LegBook|TimeInForce|CROSS/MATCH" 设计/v4 quantlink-fasttrade/docs/v4
-结果: 仅剩 DECISIONS 的“不采用”条目与 010 的“不保留 CROSS/MATCH 类型”说明
+命令: grep -rn "StrategyRuntime|StrategyDecision|LegBook|OrderIDStrategyMap" 设计/v4/*.md quantlink-fasttrade/docs/v4
+结果: 当前设计文档仅剩 3 处有意保留的对照说明（骨架设计 §0 的“上一版”表、010 §6.1 的“不保留 CROSS/MATCH”、ref/004 的“不另设 StrategyRuntime”）；
+      历史目录（设计/v1..v3、venue-contract/superpowers、.archify）未改
 
 命令: git status --short（两个 repo）
 结果: 仅本 session 修改的文件

@@ -1124,8 +1124,8 @@ DB 成功、文件失败：
 
 ## 14. 实现前必须验证
 
-1. `tbadmin_agent` 是否接受完整 header（含 `px1/px2/max_pnl/pnl`），以及字段顺序是否固定。
-2. ORS 是否能在事件创建时生成 UUID，并在重发时复用同一个 `eventId`；否则成交幂等不成立。
-3. `daily_init` 没有交易日字段，部署链路如何保证文件属于当天。
-4. `FROZEN` / `MODIFY_*` 当前 ORS 是否真的不发；若会发，必须补状态或明确 fail closed。
-5. ORS 重发时是否真正复用同一个 `eventId`；contract/SDK 已定义该字段。
+1. `tbadmin_agent` 是否接受完整 header（含 `px1/px2/max_pnl/pnl`），以及字段顺序是否固定。**未验证**
+2. ORS 是否能在事件创建时生成 UUID，并在重发时复用同一个 `eventId`；否则成交幂等不成立。**已实现**：`a39d051` 的 `ensureEventId()` 只在 `EventId` 为空时生成，同一 `ResponseMsg` 重发复用同一值；待回放/重连测试确认
+3. `daily_init` 没有交易日字段，部署链路如何保证文件属于当天。**未验证**
+4. `FROZEN` / `MODIFY_*` 当前 ORS 是否真的不发；若会发，必须补状态或明确 fail closed。**未验证**
+5. ORS 重发时是否真正复用同一个 `eventId`；contract/SDK 已定义该字段。**已实现**：contract `eb16d02`、SDK `a36312b` 已携带 `eventId`；与第 2 项同一验证，缺契约测试
