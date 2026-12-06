@@ -1125,7 +1125,9 @@ DB 成功、文件失败：
 ## 14. 实现前必须验证
 
 1. `tbadmin_agent` 是否接受完整 header（含 `px1/px2/max_pnl/pnl`），以及字段顺序是否固定。**未验证**
-2. ORS 是否能在事件创建时生成 UUID，并在重发时复用同一个 `eventId`；否则成交幂等不成立。**已实现**：`a39d051` 的 `ensureEventId()` 只在 `EventId` 为空时生成，同一 `ResponseMsg` 重发复用同一值；待回放/重连测试确认
+2. ORS 是否能在事件创建时生成 UUID，并在重发时复用同一个 `eventId`；否则成交幂等不成立。**已实现并有测试**：生成逻辑收敛到 `src/infra/EventId.{h,cpp}`，`ensureEventIdString()` 只在字段为空时生成；`tests/unit/EventIdTest.cpp`（`ctp_event_id`）覆盖格式、生成一次、重发复制后不被覆盖、预置值不被覆盖。190 上 20/20 通过
 3. `daily_init` 没有交易日字段，部署链路如何保证文件属于当天。**未验证**
 4. `FROZEN` / `MODIFY_*` 当前 ORS 是否真的不发；若会发，必须补状态或明确 fail closed。**未验证**
-5. ORS 重发时是否真正复用同一个 `eventId`；contract/SDK 已定义该字段。**已实现**：contract `eb16d02`、SDK `a36312b` 已携带 `eventId`；与第 2 项同一验证，缺契约测试
+5. ORS 重发时是否真正复用同一个 `eventId`；contract/SDK 已定义该字段。**已实现并有测试**：contract `eb16d02`、SDK `a36312b` 已携带 `eventId`；`OrsContractTest` 覆盖 36 字节线上往返、重发重编码整帧一致、空值保持为空、超长拒绝截断。190 上通过
+
+> 测试保护的是「同一 `ResponseMsg` 不会被重新生成」。若将来新增真正的重发/重连补发路径，必须复用原对象或原 `eventId`，不能新建 `ResponseMsg` 后交给 `ensureEventIdString()`——那会生成新 ID，本条约束要写进实现评审。

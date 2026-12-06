@@ -13,6 +13,7 @@
 - `quantlink-docs` 只保留 `设计/v1..v4`；调查文档已归入项目/legacy。
 - `quantlink-docs/设计/v4/` 新增 TradeBot 设计族：`007` 设计依据、`008` PairArb 权威行为研究、`009` 策略架构、`010` PairArb Java 设计；`ref/003` 控制面调研、`ref/004` 外部架构调研。
 - contract / ORS / SDK 三仓落地 UUIDv7 `eventId`：`OrsResponse.eventId`（`eb16d02`）、ORS `ensureEventId()` 仅空时生成（`a39d051`）、SDK 暴露 `validBids/validAsks` 与 `eventId`（`a36312b`）。
+- `eventId` 生成一次/重发复用的契约测试补齐：ORS `src/infra/EventId.{h,cpp}` + `tests/unit/EventIdTest.cpp`（`ctp_event_id`），contract `OrsContractTest` 增加重发重编码、空值、超长三例；190 通过（ORS 20/20、contract 9/9）。
 - `quantlink-data` 纳入 `quantlink-deploy`：wheelhouse、venv、systemd units/timers、SQL migrations、`/opt/quantlink/data`。
 - 190 release：`contract-1.0.0_simvenue-0.2.5_fasttrade-0.2.0_ors-v4_aeron-1.54.0_20261130T141145Z`。
 - 190 install rc=0；Aeron / SimVenue active。
@@ -35,7 +36,7 @@
 ## 阻塞
 
 - TradeBot 设计评审：`009`/`010`/骨架设计均 DRAFT；评审前不进入实现。
-- TradeBot 实现前 3 个未验证项（`010` §14）：`tbadmin_agent` 是否接受含 `px1/px2/max_pnl/pnl` 的完整 header；`daily_init` 无交易日字段如何保证属当天；ORS 是否真的不发 `FROZEN`/`MODIFY_*`。
+- TradeBot 实现前 3 个未验证项（`010` §14）：`tbadmin_agent` 是否接受含 `px1/px2/max_pnl/pnl` 的完整 header；`daily_init` 无交易日字段如何保证属当天；ORS 是否真的不发 `FROZEN`/`MODIFY_*`。（`eventId` 两项已实现并有测试）
 - FastTrade E2E：TradeBot 未实现；release 只有 `access-sdk`。
 - CTP VenueSession 4100/4110 实盘验证：等交易时段。
 - 24h soak 最终 PASS：需要新的完整交易日窗口。
@@ -81,6 +82,8 @@ local: sdk 暴露 validBids/validAsks + eventId（a36312b）
 190:   quantlink-simvenue@ors-simnow active
 190:   data gate night OK
 190:   data timers active
+190:   ORS ctest 20/20 通过（含 ctp_event_id）
+190:   venue-contract gradle test 9/9 通过
 146/3: codegraph status 12,274 files
 146/2/TradeBot: 520 files
 146/2/bld: 4,822 files

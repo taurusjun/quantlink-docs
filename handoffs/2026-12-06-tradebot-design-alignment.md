@@ -75,8 +75,16 @@ quantlink-fasttrade/
 命令: git status --short（两个 repo）
 结果: 仅本 session 修改的文件
 
-命令: 无代码改动
-结果: 未跑构建/测试
+命令（190, root@101.43.54.190）:
+  cmake -S . -B build -DCTP_HOME=... -DSPDLOG_INCLUDE_DIR=... -DCONTRACT_GENERATED_DIR=...
+  cmake --build build -j && ctest --test-dir build --output-on-failure
+结果: ORS 20/20 通过（新增 ctp_event_id）
+
+命令（190）:
+  ./gradlew test
+结果: venue-contract 9/9 通过（新增 eventIdIsStableAcrossResend / emptyEventIdStaysEmpty / eventIdLongerThanWireFieldIsRejected）
+
+变异验证: 把 ensureEventIdString 的“非空则保留”改成恒生成 -> ctp_event_id 失败（event id was regenerated on the second call）
 ```
 
 ## 未决问题
@@ -84,14 +92,14 @@ quantlink-fasttrade/
 - `009`/`010`/骨架设计仍是 DRAFT，评审通过才算定稿。
 - `010` §14 三个实现前验证项未闭环：`tbadmin_agent` header、`daily_init` 交易日归属、`FROZEN`/`MODIFY_*` 是否真不发。
 - `ref/003` 的控制面/读模型与 `StateSnapshotStore` 的 DB 归属（谁写 `tbhft_strategy.posdetail`）尚未在部署层面对齐。
-- 骨架设计 §12 依赖 ORS 重发复用 `eventId`，目前只是代码阅读结论，缺契约测试。
+- 真正的中断重发/重连补发路径尚不存在；现有测试锁的是“同一 `ResponseMsg` 不会被重新生成”，新增补发路径时必须复用原 `eventId`。
 
 ## 下一步
 
 1. 评审 `009`/`010`/骨架设计，重点账本归属、`eventId` 幂等、`daily_init` 交接。
 2. 闭环 `010` §14 三个验证项。
 3. 评审通过后按骨架设计实现：`ExecutionCommandGateway` → `Strategy` SPI → PairArb 账本 → 多策略隔离。
-4. 补 `eventId` 重发的契约测试。
+4. ~~补 `eventId` 重发的契约测试~~ 已完成（190 通过）。
 
 ## 阻塞
 
