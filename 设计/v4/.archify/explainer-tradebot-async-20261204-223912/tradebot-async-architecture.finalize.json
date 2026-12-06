@@ -1,0 +1,820 @@
+{
+  "schemaVersion": 1,
+  "ok": true,
+  "command": "finalize",
+  "status": "pass",
+  "type": "explainer",
+  "quality": "showcase",
+  "startedAt": "2026-12-04T14:39:45.009Z",
+  "specification": {
+    "path": "/Volumes/DevDisk/git/quantlink-new/quantlink-docs/设计/v4/.archify/explainer-tradebot-async-20261204-223912/candidate.archify.md",
+    "sha256": "c63154173dab14a49812fe4fc20f967e9f3f3b4658834752b87ee9df108a6478",
+    "bytes": 5111
+  },
+  "artifact": {
+    "path": "/Volumes/DevDisk/git/quantlink-new/quantlink-docs/设计/v4/.archify/explainer-tradebot-async-20261204-223912/tradebot-async-architecture.html",
+    "sha256": "17c018f335e88e6d431c80f4dc3c88fb34c54f166a1ff6c082e4ebbc41864b94",
+    "bytes": 996591
+  },
+  "stages": {
+    "browser-check": {
+      "status": "not-run",
+      "execution": "not-requested"
+    },
+    "validate": {
+      "status": "pass",
+      "exitCode": 0,
+      "durationMs": null,
+      "execution": "embedded-in-deliver",
+      "command": [
+        "/Users/wangjun/.nvm/versions/node/v22.22.3/bin/node",
+        "/Users/wangjun/.agents/skills/archify/bin/archify.mjs",
+        "deliver",
+        "explainer",
+        "/Volumes/DevDisk/git/quantlink-new/quantlink-docs/设计/v4/.archify/explainer-tradebot-async-20261204-223912/candidate.archify.md",
+        "/Volumes/DevDisk/git/quantlink-new/quantlink-docs/设计/v4/.archify/explainer-tradebot-async-20261204-223912/tradebot-async-architecture.html",
+        "--quality",
+        "showcase",
+        "--json"
+      ],
+      "receipt": {
+        "schemaVersion": 1,
+        "ok": true,
+        "command": "validate",
+        "specification": {
+          "sha256": "c63154173dab14a49812fe4fc20f967e9f3f3b4658834752b87ee9df108a6478",
+          "bytes": 5111
+        },
+        "validation": {
+          "checksPassed": 4,
+          "checkCount": 4,
+          "compositionProfile": "showcase",
+          "compositionStatus": "pass",
+          "errors": 0,
+          "warnings": 0
+        }
+      }
+    },
+    "deliver": {
+      "status": "pass",
+      "exitCode": 0,
+      "durationMs": 667,
+      "command": [
+        "/Users/wangjun/.nvm/versions/node/v22.22.3/bin/node",
+        "/Users/wangjun/.agents/skills/archify/bin/archify.mjs",
+        "deliver",
+        "explainer",
+        "/Volumes/DevDisk/git/quantlink-new/quantlink-docs/设计/v4/.archify/explainer-tradebot-async-20261204-223912/candidate.archify.md",
+        "/Volumes/DevDisk/git/quantlink-new/quantlink-docs/设计/v4/.archify/explainer-tradebot-async-20261204-223912/tradebot-async-architecture.html",
+        "--quality",
+        "showcase",
+        "--json"
+      ],
+      "receipt": {
+        "schemaVersion": 1,
+        "receiptId": "f6e5f652-b971-430d-a68f-62bc40a6a8c8",
+        "ok": true,
+        "command": "deliver",
+        "type": "explainer",
+        "input": "/Volumes/DevDisk/git/quantlink-new/quantlink-docs/设计/v4/.archify/explainer-tradebot-async-20261204-223912/candidate.archify.md",
+        "output": "/Volumes/DevDisk/git/quantlink-new/quantlink-docs/设计/v4/.archify/explainer-tradebot-async-20261204-223912/tradebot-async-architecture.html",
+        "explainer": {
+          "preparedSha256": "c2b06079136d051cdf03606309c195e63dbd90020b0561f701bb9937797b7c1a",
+          "dependencies": [
+            {
+              "kind": "diagram-spec",
+              "id": "async-boundary",
+              "inline": true,
+              "sha256": "7d4f2718cdd5a8d1fbdf166d683c0d2a9aa466b87325d8e7213a32c48752b435",
+              "bytes": 1772
+            },
+            {
+              "kind": "diagram-spec",
+              "id": "control-flow",
+              "inline": true,
+              "sha256": "b1add8e6f555242b1b95b7cc2a72306ddbd8f49f796bddc735e84a2949c526cc",
+              "bytes": 1240
+            }
+          ]
+        },
+        "specification": {
+          "sha256": "c63154173dab14a49812fe4fc20f967e9f3f3b4658834752b87ee9df108a6478",
+          "bytes": 5111
+        },
+        "artifact": {
+          "sha256": "17c018f335e88e6d431c80f4dc3c88fb34c54f166a1ff6c082e4ebbc41864b94",
+          "bytes": 996591
+        },
+        "validation": {
+          "checksPassed": 4,
+          "checkCount": 4,
+          "compositionProfile": "showcase",
+          "compositionStatus": "pass",
+          "errors": 0,
+          "warnings": 0
+        },
+        "update": {
+          "status": "unavailable",
+          "installedVersion": null,
+          "availableVersion": null,
+          "releaseNotes": null,
+          "checkedAt": null,
+          "source": null,
+          "noticeRequired": false,
+          "noticeText": null,
+          "reason": "disabled"
+        }
+      }
+    },
+    "check": {
+      "status": "pass",
+      "exitCode": 0,
+      "durationMs": 306,
+      "command": [
+        "/Users/wangjun/.nvm/versions/node/v22.22.3/bin/node",
+        "/Users/wangjun/.agents/skills/archify/bin/archify.mjs",
+        "check",
+        "/Volumes/DevDisk/git/quantlink-new/quantlink-docs/设计/v4/.archify/explainer-tradebot-async-20261204-223912/tradebot-async-architecture.html",
+        "--require-provenance"
+      ],
+      "receipt": {
+        "ok": true,
+        "file": "/Volumes/DevDisk/git/quantlink-new/quantlink-docs/设计/v4/.archify/explainer-tradebot-async-20261204-223912/tradebot-async-architecture.html",
+        "family": "explainer",
+        "artifact": {
+          "sha256": "17c018f335e88e6d431c80f4dc3c88fb34c54f166a1ff6c082e4ebbc41864b94",
+          "bytes": 996591
+        },
+        "checks": [
+          {
+            "name": "explainer_structure",
+            "ok": true,
+            "details": [
+              "81 unique DOM IDs"
+            ]
+          },
+          {
+            "name": "explainer_payload_identity",
+            "ok": true,
+            "details": []
+          },
+          {
+            "name": "explainer_dependencies",
+            "ok": true,
+            "details": [
+              "2 frozen dependencies"
+            ]
+          },
+          {
+            "name": "explainer_native_diagrams",
+            "ok": true,
+            "details": [
+              "async-boundary: pass",
+              "control-flow: pass"
+            ]
+          }
+        ],
+        "composition": {
+          "schemaVersion": 1,
+          "profile": "showcase",
+          "status": "pass",
+          "summary": {
+            "errors": 0,
+            "warnings": 0
+          },
+          "issues": [],
+          "nativeDiagrams": [
+            {
+              "id": "async-boundary",
+              "receipt": {
+                "ok": true,
+                "file": "/var/folders/qj/xbg69w3x0y1__q4zdjb7nr040000gn/T/archify-explainer-check-kklP8D/child.html",
+                "artifact": {
+                  "sha256": "1f4c291b5b92410a527e1c33f80b7bb88908e2f0f653d597c8bb5d4524e11887",
+                  "bytes": 845433
+                },
+                "checks": [
+                  {
+                    "name": "single_svg",
+                    "ok": true,
+                    "details": [
+                      "found 1 <svg> block(s)"
+                    ]
+                  },
+                  {
+                    "name": "finite_svg",
+                    "ok": true,
+                    "details": []
+                  },
+                  {
+                    "name": "orthogonal_arrows",
+                    "ok": true,
+                    "details": []
+                  },
+                  {
+                    "name": "label_route_clearance",
+                    "ok": true,
+                    "details": []
+                  },
+                  {
+                    "name": "relationship_crossings",
+                    "ok": true,
+                    "details": []
+                  },
+                  {
+                    "name": "relationship_corridors",
+                    "ok": true,
+                    "details": []
+                  },
+                  {
+                    "name": "container_border_runs",
+                    "ok": true,
+                    "details": []
+                  },
+                  {
+                    "name": "route_rhythm",
+                    "ok": true,
+                    "details": []
+                  },
+                  {
+                    "name": "legend_clearance",
+                    "ok": true,
+                    "details": []
+                  }
+                ],
+                "composition": {
+                  "schemaVersion": 1,
+                  "profile": "showcase",
+                  "status": "pass",
+                  "summary": {
+                    "errors": 0,
+                    "warnings": 0
+                  },
+                  "metrics": {
+                    "properCrossings": 0,
+                    "resolvedCrossovers": 6,
+                    "ambiguousCorridors": 0,
+                    "arrowheadCollisions": 0,
+                    "containerBorderRuns": 0,
+                    "labelRouteClearanceIssues": 0,
+                    "labelCanvasOverflowIssues": 0,
+                    "minLabelRouteClearance": 4.1,
+                    "desktopReadabilityIssues": 0,
+                    "viewportHeightIssues": 0,
+                    "minProjectedNodeTextPx": 8,
+                    "maxBends": 6,
+                    "routesOverSuggestedBends": 7,
+                    "maxStretch": 1.407,
+                    "routesOverSuggestedStretch": 1,
+                    "minSegmentPx": 16,
+                    "minInteriorSegmentPx": 16,
+                    "shortSegmentCount": 0,
+                    "shortEndpointSegmentCount": 0,
+                    "shortInteriorSegmentCount": 0,
+                    "microSegmentCount": 0
+                  },
+                  "suggestedLimits": {
+                    "bendsPerRelationship": 2,
+                    "stretch": 1.35,
+                    "segmentPx": 16,
+                    "microSegmentPx": 8
+                  },
+                  "routeReview": {
+                    "crossings": [
+                      {
+                        "left": {
+                          "id": "ors-to-agent-1",
+                          "from": "ors",
+                          "to": "agent",
+                          "label": "order/trade facts",
+                          "collectionIndex": 2,
+                          "artifactIndex": 3
+                        },
+                        "right": {
+                          "id": "agent-to-visual-1",
+                          "from": "agent",
+                          "to": "visual",
+                          "label": "批量上传",
+                          "collectionIndex": 4,
+                          "artifactIndex": 5
+                        },
+                        "point": [
+                          131.5,
+                          587
+                        ],
+                        "sharedNode": "agent"
+                      },
+                      {
+                        "left": {
+                          "id": "ors-to-agent-1",
+                          "from": "ors",
+                          "to": "agent",
+                          "label": "order/trade facts",
+                          "collectionIndex": 2,
+                          "artifactIndex": 3
+                        },
+                        "right": {
+                          "id": "visual-to-ui-1",
+                          "from": "visual",
+                          "to": "ui",
+                          "label": "查询/WS",
+                          "collectionIndex": 5,
+                          "artifactIndex": 6
+                        },
+                        "point": [
+                          27.800000000000015,
+                          820.9999999999999
+                        ]
+                      },
+                      {
+                        "left": {
+                          "id": "ors-to-agent-1",
+                          "from": "ors",
+                          "to": "agent",
+                          "label": "order/trade facts",
+                          "collectionIndex": 2,
+                          "artifactIndex": 3
+                        },
+                        "right": {
+                          "id": "inbox-to-tb-1",
+                          "from": "inbox",
+                          "to": "tb",
+                          "label": "事件循环读取",
+                          "collectionIndex": 8,
+                          "artifactIndex": 9
+                        },
+                        "point": [
+                          29.699999999999992,
+                          589.1285714285707
+                        ]
+                      },
+                      {
+                        "left": {
+                          "id": "agent-to-pg-1",
+                          "from": "agent",
+                          "to": "pg",
+                          "label": "写库/读模型",
+                          "collectionIndex": 3,
+                          "artifactIndex": 4
+                        },
+                        "right": {
+                          "id": "visual-to-ui-1",
+                          "from": "visual",
+                          "to": "ui",
+                          "label": "查询/WS",
+                          "collectionIndex": 5,
+                          "artifactIndex": 6
+                        },
+                        "point": [
+                          100,
+                          821
+                        ]
+                      },
+                      {
+                        "left": {
+                          "id": "visual-to-ui-1",
+                          "from": "visual",
+                          "to": "ui",
+                          "label": "查询/WS",
+                          "collectionIndex": 5,
+                          "artifactIndex": 6
+                        },
+                        "right": {
+                          "id": "inbox-to-tb-1",
+                          "from": "inbox",
+                          "to": "tb",
+                          "label": "事件循环读取",
+                          "collectionIndex": 8,
+                          "artifactIndex": 9
+                        },
+                        "point": [
+                          29.699999999999992,
+                          820.9999999999999
+                        ]
+                      },
+                      {
+                        "left": {
+                          "id": "visual-to-ui-1",
+                          "from": "visual",
+                          "to": "ui",
+                          "label": "查询/WS",
+                          "collectionIndex": 5,
+                          "artifactIndex": 6
+                        },
+                        "right": {
+                          "id": "tb-to-ors-1",
+                          "from": "tb",
+                          "to": "ors",
+                          "label": "发单/撤单",
+                          "collectionIndex": 9,
+                          "artifactIndex": 10
+                        },
+                        "point": [
+                          16,
+                          820.9999999999999
+                        ]
+                      }
+                    ],
+                    "detours": [
+                      {
+                        "relationship": {
+                          "id": "ors-to-agent-1",
+                          "from": "ors",
+                          "to": "agent",
+                          "label": "order/trade facts",
+                          "collectionIndex": 2,
+                          "artifactIndex": 3
+                        },
+                        "bends": 6,
+                        "stretch": 1.283
+                      },
+                      {
+                        "relationship": {
+                          "id": "agent-to-pg-1",
+                          "from": "agent",
+                          "to": "pg",
+                          "label": "写库/读模型",
+                          "collectionIndex": 3,
+                          "artifactIndex": 4
+                        },
+                        "bends": 4,
+                        "stretch": 1.407
+                      },
+                      {
+                        "relationship": {
+                          "id": "visual-to-ui-1",
+                          "from": "visual",
+                          "to": "ui",
+                          "label": "查询/WS",
+                          "collectionIndex": 5,
+                          "artifactIndex": 6
+                        },
+                        "bends": 4,
+                        "stretch": 1.233
+                      },
+                      {
+                        "relationship": {
+                          "id": "ui-to-ca-1",
+                          "from": "ui",
+                          "to": "ca",
+                          "label": "控制命令",
+                          "collectionIndex": 6,
+                          "artifactIndex": 7
+                        },
+                        "bends": 3,
+                        "stretch": 1.084
+                      },
+                      {
+                        "relationship": {
+                          "id": "ca-to-inbox-1",
+                          "from": "ca",
+                          "to": "inbox",
+                          "label": "写命令",
+                          "collectionIndex": 7,
+                          "artifactIndex": 8
+                        },
+                        "bends": 4,
+                        "stretch": 1.246
+                      },
+                      {
+                        "relationship": {
+                          "id": "inbox-to-tb-1",
+                          "from": "inbox",
+                          "to": "tb",
+                          "label": "事件循环读取",
+                          "collectionIndex": 8,
+                          "artifactIndex": 9
+                        },
+                        "bends": 4,
+                        "stretch": 1.104,
+                        "directCorridorBlockers": [
+                          {
+                            "id": "outbox",
+                            "label": "FactOutbox",
+                            "box": [
+                              40,
+                              266,
+                              120,
+                              60
+                            ]
+                          },
+                          {
+                            "id": "agent",
+                            "label": "Local Telemetry Agent",
+                            "box": [
+                              40,
+                              452,
+                              155,
+                              60
+                            ]
+                          },
+                          {
+                            "id": "visual",
+                            "label": "Visualization Service",
+                            "box": [
+                              40,
+                              638,
+                              155,
+                              60
+                            ]
+                          },
+                          {
+                            "id": "pg",
+                            "label": "PostgreSQL",
+                            "box": [
+                              40,
+                              824,
+                              120,
+                              60
+                            ]
+                          },
+                          {
+                            "id": "ca",
+                            "label": "Local Control Agent",
+                            "box": [
+                              40,
+                              1010,
+                              142,
+                              60
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "relationship": {
+                          "id": "tb-to-ors-1",
+                          "from": "tb",
+                          "to": "ors",
+                          "label": "发单/撤单",
+                          "collectionIndex": 9,
+                          "artifactIndex": 10
+                        },
+                        "bends": 3,
+                        "stretch": 1.036,
+                        "directCorridorBlockers": [
+                          {
+                            "id": "outbox",
+                            "label": "FactOutbox",
+                            "box": [
+                              40,
+                              266,
+                              120,
+                              60
+                            ]
+                          },
+                          {
+                            "id": "agent",
+                            "label": "Local Telemetry Agent",
+                            "box": [
+                              40,
+                              452,
+                              155,
+                              60
+                            ]
+                          },
+                          {
+                            "id": "visual",
+                            "label": "Visualization Service",
+                            "box": [
+                              40,
+                              638,
+                              155,
+                              60
+                            ]
+                          },
+                          {
+                            "id": "pg",
+                            "label": "PostgreSQL",
+                            "box": [
+                              40,
+                              824,
+                              120,
+                              60
+                            ]
+                          },
+                          {
+                            "id": "ca",
+                            "label": "Local Control Agent",
+                            "box": [
+                              40,
+                              1010,
+                              142,
+                              60
+                            ]
+                          },
+                          {
+                            "id": "inbox",
+                            "label": "ControlInbox",
+                            "box": [
+                              40,
+                              1196,
+                              120,
+                              60
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  "leadingSpace": {
+                    "measured": true,
+                    "emptyTopPx": 80,
+                    "emptyTopRatio": 0.045,
+                    "occupiedTop": 80,
+                    "viewBoxTop": 0,
+                    "canvasHeight": 1762,
+                    "typicalNodeHeight": 60,
+                    "reviewSuggested": false
+                  },
+                  "desktopReadability": {
+                    "budgetBasis": "legacy-930",
+                    "readerContract": "declared-wide-v1",
+                    "availableDiagramWidth": 930,
+                    "actualBudgetPx": 930,
+                    "limit": "legacy",
+                    "requestedTargetPx": 7.5,
+                    "requestedTargetMet": true,
+                    "hardFloorPx": 6,
+                    "hardFloorMet": true,
+                    "minimumOwner": {
+                      "kind": "edge",
+                      "id": "tb-to-outbox-1",
+                      "from": "tb",
+                      "to": "outbox"
+                    },
+                    "minimumSourceTextPx": 8,
+                    "minimumProjectedTextPx": 8,
+                    "semanticTextCount": 19
+                  },
+                  "issues": []
+                }
+              }
+            },
+            {
+              "id": "control-flow",
+              "receipt": {
+                "ok": true,
+                "file": "/var/folders/qj/xbg69w3x0y1__q4zdjb7nr040000gn/T/archify-explainer-check-qVtgho/child.html",
+                "artifact": {
+                  "sha256": "f100407a072de993f99d812397077dad8439a4519f08563f172451e55a15e83c",
+                  "bytes": 832155
+                },
+                "checks": [
+                  {
+                    "name": "single_svg",
+                    "ok": true,
+                    "details": [
+                      "found 1 <svg> block(s)"
+                    ]
+                  },
+                  {
+                    "name": "finite_svg",
+                    "ok": true,
+                    "details": []
+                  },
+                  {
+                    "name": "orthogonal_arrows",
+                    "ok": true,
+                    "details": []
+                  },
+                  {
+                    "name": "label_route_clearance",
+                    "ok": true,
+                    "details": []
+                  },
+                  {
+                    "name": "relationship_crossings",
+                    "ok": true,
+                    "details": []
+                  },
+                  {
+                    "name": "relationship_corridors",
+                    "ok": true,
+                    "details": []
+                  },
+                  {
+                    "name": "container_border_runs",
+                    "ok": true,
+                    "details": []
+                  },
+                  {
+                    "name": "route_rhythm",
+                    "ok": true,
+                    "details": []
+                  },
+                  {
+                    "name": "legend_clearance",
+                    "ok": true,
+                    "details": []
+                  }
+                ],
+                "composition": {
+                  "schemaVersion": 1,
+                  "profile": "showcase",
+                  "status": "pass",
+                  "summary": {
+                    "errors": 0,
+                    "warnings": 0
+                  },
+                  "metrics": {
+                    "properCrossings": 0,
+                    "resolvedCrossovers": 0,
+                    "ambiguousCorridors": 0,
+                    "arrowheadCollisions": 0,
+                    "containerBorderRuns": 0,
+                    "labelRouteClearanceIssues": 0,
+                    "labelCanvasOverflowIssues": 0,
+                    "minLabelRouteClearance": 28,
+                    "desktopReadabilityIssues": 0,
+                    "viewportHeightIssues": 0,
+                    "minProjectedNodeTextPx": 8.657142857142857,
+                    "maxBends": 0,
+                    "routesOverSuggestedBends": 0,
+                    "maxStretch": 1,
+                    "routesOverSuggestedStretch": 0,
+                    "minSegmentPx": 129.2,
+                    "minInteriorSegmentPx": null,
+                    "shortSegmentCount": 0,
+                    "shortEndpointSegmentCount": 0,
+                    "shortInteriorSegmentCount": 0,
+                    "microSegmentCount": 0
+                  },
+                  "suggestedLimits": {
+                    "bendsPerRelationship": 2,
+                    "stretch": 1.35,
+                    "segmentPx": 16,
+                    "microSegmentPx": 8
+                  },
+                  "routeReview": {
+                    "crossings": [],
+                    "detours": []
+                  },
+                  "leadingSpace": {
+                    "measured": false,
+                    "reviewSuggested": false
+                  },
+                  "sequenceColumnSpace": {
+                    "measured": true,
+                    "columnFit": "spread",
+                    "participantCount": 7,
+                    "occupiedRight": 1045,
+                    "viewBoxLeft": 0,
+                    "canvasWidth": 1085,
+                    "emptyRightPx": 40,
+                    "emptyRightRatio": 0.037,
+                    "typicalParticipantWidth": 124,
+                    "reviewSuggested": false
+                  },
+                  "desktopReadability": {
+                    "budgetBasis": "legacy-930",
+                    "readerContract": "declared-wide-v1",
+                    "availableDiagramWidth": 930,
+                    "actualBudgetPx": 930,
+                    "limit": "legacy",
+                    "requestedTargetPx": null,
+                    "requestedTargetMet": null,
+                    "hardFloorPx": 6,
+                    "hardFloorMet": true,
+                    "minimumOwner": {
+                      "kind": "node",
+                      "id": "ca"
+                    },
+                    "minimumSourceTextPx": 10.1,
+                    "minimumProjectedTextPx": 8.657142857142857,
+                    "semanticTextCount": 15
+                  },
+                  "issues": []
+                }
+              }
+            }
+          ]
+        },
+        "diagnostics": [],
+        "provenance": "current",
+        "deliveryReceiptId": "f6e5f652-b971-430d-a68f-62bc40a6a8c8"
+      }
+    }
+  },
+  "browserCheck": {
+    "requested": false,
+    "ran": false
+  },
+  "diagnostics": [],
+  "evidence": {
+    "receipt": "/Volumes/DevDisk/git/quantlink-new/quantlink-docs/设计/v4/.archify/explainer-tradebot-async-20261204-223912/tradebot-async-architecture.finalize.json",
+    "summaryReceipt": "/Volumes/DevDisk/git/quantlink-new/quantlink-docs/设计/v4/.archify/explainer-tradebot-async-20261204-223912/tradebot-async-architecture.finalize-summary.json"
+  },
+  "visualReview": "not-requested",
+  "finishedAt": "2026-12-04T14:39:46.108Z",
+  "durationMs": 1098,
+  "update": {
+    "status": "current",
+    "installedVersion": "3.2.0",
+    "availableVersion": "3.2.0",
+    "releaseNotes": null,
+    "checkedAt": "2026-11-21T14:07:26.083Z",
+    "source": "cache",
+    "noticeRequired": false,
+    "noticeText": null
+  }
+}

@@ -4,7 +4,7 @@
 
 ## 当前目标
 
-190 unified deploy 已完成 build / install / data gate。TradeBot 设计已产出（`007`–`010` + `ref/003`/`004`），当前卡在设计评审，评审通过后进入实现。
+190 unified deploy 已完成 build / install / data gate。TradeBot 设计已定稿（`009`/`010` + 骨架设计，2026-12-06 评审通过），下一步进入实现。
 
 ## 已完成
 
@@ -30,12 +30,12 @@
 
 - `quantlink-fasttrade` 负责 Access + TradeBot。
 - 当前实现只有 `access-sdk`（`AccessClient`/`AccessConfig`/`AccessListener`）；TradeBot 代码为 0。
-- TradeBot 设计已产出：`009`（策略自持账本、路由、SPI）、`010`（PairArb 领域模型）、`fasttrade/docs/v4/2026-12-02-fasttrade-pairarb-skeleton-design.md`（已按 009/010 重写）；均为 DRAFT，待评审。
+- TradeBot 设计定稿：`009`（策略自持账本、路由、SPI）、`010`（PairArb 领域模型）、`fasttrade/docs/v4/2026-12-02-fasttrade-pairarb-skeleton-design.md`（骨架，已按 009/010 重写）；2026-12-06 评审通过。
+- 工作区入口 `AGENTS.md` 补齐：读序、硬规则、memory 契约，以及「所有测试在 190 执行」。
 - 不恢复 `4c25b17` 删除的 Java `fasttrade-tradebot` MVP；FastTrade E2E 等 TradeBot 实现后再做。
 
 ## 阻塞
 
-- TradeBot 设计评审：`009`/`010`/骨架设计均 DRAFT；评审前不进入实现。
 - TradeBot 实现前 3 个未验证项（`010` §14）：`tbadmin_agent` 是否接受含 `px1/px2/max_pnl/pnl` 的完整 header；`daily_init` 无交易日字段如何保证属当天；ORS 是否真的不发 `FROZEN`/`MODIFY_*`。（`eventId` 两项已实现并有测试）
 - FastTrade E2E：TradeBot 未实现；release 只有 `access-sdk`。
 - CTP VenueSession 4100/4110 实盘验证：等交易时段。
@@ -59,9 +59,9 @@
 
 ## 下一步
 
-1. 评审 `009`/`010`/骨架设计；重点：账本归属（策略自持）、`eventId` 幂等、`daily_init` 交接。
-2. 评审通过后按骨架设计 §16 顺序实现 TradeBot（`ExecutionCommandGateway` → `Strategy` SPI → PairArb 账本 → 多策略隔离）。
-3. 实现前先闭环 `010` §14 的 3 个未验证项。
+1. 按骨架设计 §16 顺序实现 TradeBot（`ExecutionCommandGateway` → `Strategy` SPI → PairArb 账本 → 多策略隔离）。
+2. 实现前先闭环 `010` §14 的 3 个未验证项（`tbadmin_agent` header、`daily_init` 交易日、`FROZEN`/`MODIFY_*`）。
+3. 定 `StateSnapshotStore` 的写入边界（策略直连 DB 还是经 Local Agent），`010` §9.3 待按结论修订。
 4. FastTrade E2E 在 TradeBot 实现后再做。
 5. 如需要，再按子目录索引 `146/2/usr`、`opt`、`includeBak`；主代码已覆盖。
 6. CTP VenueSession / 24h soak / SimShengli 等窗口；更新版本矩阵和 handoff。

@@ -1,6 +1,6 @@
 # 010 PairArbStrategy Java 设计
 
-- 状态：DRAFT，待评审
+- 状态：定稿（2026-12-06 评审通过）
 - 日期：2026-12-05
 - 范围：PairArb 的领域状态、两腿账本、订单状态机、停止流程、`daily_init` 交接
 - 依据：`001`、`007`、`008`、`009`，以及 `tb_origin` 的 `PairwiseArbStrategy` / `ExecutionStrategy`

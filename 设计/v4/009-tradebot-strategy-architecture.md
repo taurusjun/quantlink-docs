@@ -1,6 +1,6 @@
 # 009 TradeBot 策略架构（v4）
 
-- 状态：DRAFT，待评审
+- 状态：定稿（2026-12-06 评审通过）
 - 日期：2026-12-06
 - 范围：TradeBot 多策略组合、事件循环、订单路由、策略 SPI、账本所有权
 - 依据：`001`、`007`、`008`、`010`，以及 `tb_origin` 的 `ExecutionStrategy` / `PairwiseArbStrategy`

@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 1,
+  "receiptId": "1e67ea09-7090-4396-9e65-b0e283b37ad7",
+  "status": "current",
+  "command": "deliver",
+  "type": "explainer",
+  "input": "/Volumes/DevDisk/git/quantlink-new/quantlink-docs/设计/v4/.archify/explainer-tradebot-authority-audit-20261204-173646/candidate.archify.md",
+  "output": "/Volumes/DevDisk/git/quantlink-new/quantlink-docs/设计/v4/.archify/explainer-tradebot-authority-audit-20261204-173646/tradebot-authority-audit.html",
+  "specification": {
+    "sha256": "a89bff49910b8032e96a5851d95bf1c5a60d2af67546f58860b1cf5e3447b56a",
+    "bytes": 5621
+  },
+  "artifact": {
+    "sha256": "b96c1b88f41949ad4a4c311c73c9027568e18f33a93146e03d4bd62bd12aa293",
+    "bytes": 577980
+  },
+  "explainer": {
+    "preparedSha256": "47f3087b62bc302a6da5f4041421bf104f9b52b6ddf8ecde9ace31e1a2121c50",
+    "dependencies": [
+      {
+        "kind": "diagram-spec",
+        "id": "authority-filter",
+        "inline": true,
+        "sha256": "41a5d832ad33e36dd4478470b51e66960e02e03403effe64b1b21da0e982fff7",
+        "bytes": 1049
+      }
+    ]
+  }
+}

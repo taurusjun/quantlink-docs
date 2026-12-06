@@ -1,0 +1,50 @@
+{
+  "schemaVersion": 1,
+  "ok": true,
+  "command": "finalize",
+  "status": "pass",
+  "type": "explainer",
+  "quality": "showcase",
+  "specification": {
+    "path": "/Volumes/DevDisk/git/quantlink-new/quantlink-docs/设计/v4/.archify/explainer-tradebot-009-gap-20261204-225635/candidate.archify.md",
+    "sha256": "5b17d9abc8f48e987556826978b385215150f5e67725331b3794b9b1cca1a5da",
+    "bytes": 7534
+  },
+  "artifact": {
+    "path": "/Volumes/DevDisk/git/quantlink-new/quantlink-docs/设计/v4/.archify/explainer-tradebot-009-gap-20261204-225635/tradebot-009-gap.html",
+    "sha256": "11f64c25933d598c69a1cefae68fed343144f00fe076fefec4ea9c96c8607577",
+    "bytes": 193385
+  },
+  "gates": {
+    "validate": "pass",
+    "deliver": "pass",
+    "check": "pass",
+    "browser-check": "not-run"
+  },
+  "diagnostics": [],
+  "diagnosticSummary": {
+    "total": 0,
+    "shown": 0,
+    "truncated": false
+  },
+  "evidence": {
+    "receipt": "/Volumes/DevDisk/git/quantlink-new/quantlink-docs/设计/v4/.archify/explainer-tradebot-009-gap-20261204-225635/tradebot-009-gap.finalize.json",
+    "summaryReceipt": "/Volumes/DevDisk/git/quantlink-new/quantlink-docs/设计/v4/.archify/explainer-tradebot-009-gap-20261204-225635/tradebot-009-gap.finalize-summary.json"
+  },
+  "update": {
+    "status": "current",
+    "installedVersion": "3.2.0",
+    "availableVersion": "3.2.0",
+    "releaseNotes": null,
+    "checkedAt": "2026-11-21T14:07:26.083Z",
+    "source": "cache",
+    "noticeRequired": false,
+    "noticeText": null
+  },
+  "visualReview": "not-requested",
+  "durationMs": 569,
+  "browserCheck": {
+    "requested": false,
+    "ran": false
+  }
+}

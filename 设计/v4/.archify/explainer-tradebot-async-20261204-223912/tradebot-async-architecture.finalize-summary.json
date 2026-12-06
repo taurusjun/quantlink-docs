@@ -1,0 +1,50 @@
+{
+  "schemaVersion": 1,
+  "ok": true,
+  "command": "finalize",
+  "status": "pass",
+  "type": "explainer",
+  "quality": "showcase",
+  "specification": {
+    "path": "/Volumes/DevDisk/git/quantlink-new/quantlink-docs/设计/v4/.archify/explainer-tradebot-async-20261204-223912/candidate.archify.md",
+    "sha256": "c63154173dab14a49812fe4fc20f967e9f3f3b4658834752b87ee9df108a6478",
+    "bytes": 5111
+  },
+  "artifact": {
+    "path": "/Volumes/DevDisk/git/quantlink-new/quantlink-docs/设计/v4/.archify/explainer-tradebot-async-20261204-223912/tradebot-async-architecture.html",
+    "sha256": "17c018f335e88e6d431c80f4dc3c88fb34c54f166a1ff6c082e4ebbc41864b94",
+    "bytes": 996591
+  },
+  "gates": {
+    "validate": "pass",
+    "deliver": "pass",
+    "check": "pass",
+    "browser-check": "not-run"
+  },
+  "diagnostics": [],
+  "diagnosticSummary": {
+    "total": 0,
+    "shown": 0,
+    "truncated": false
+  },
+  "evidence": {
+    "receipt": "/Volumes/DevDisk/git/quantlink-new/quantlink-docs/设计/v4/.archify/explainer-tradebot-async-20261204-223912/tradebot-async-architecture.finalize.json",
+    "summaryReceipt": "/Volumes/DevDisk/git/quantlink-new/quantlink-docs/设计/v4/.archify/explainer-tradebot-async-20261204-223912/tradebot-async-architecture.finalize-summary.json"
+  },
+  "update": {
+    "status": "current",
+    "installedVersion": "3.2.0",
+    "availableVersion": "3.2.0",
+    "releaseNotes": null,
+    "checkedAt": "2026-11-21T14:07:26.083Z",
+    "source": "cache",
+    "noticeRequired": false,
+    "noticeText": null
+  },
+  "visualReview": "not-requested",
+  "durationMs": 1098,
+  "browserCheck": {
+    "requested": false,
+    "ran": false
+  }
+}

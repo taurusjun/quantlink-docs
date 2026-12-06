@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "receiptId": "32a5678a-e8ff-4963-9478-17c02fefde49",
+  "status": "current",
+  "command": "deliver",
+  "type": "explainer",
+  "input": "/Volumes/DevDisk/git/quantlink-new/quantlink-docs/设计/v4/.archify/explainer-tradebot-009-gap-20261204-225635/candidate.archify.md",
+  "output": "/Volumes/DevDisk/git/quantlink-new/quantlink-docs/设计/v4/.archify/explainer-tradebot-009-gap-20261204-225635/tradebot-009-gap.html",
+  "specification": {
+    "sha256": "5b17d9abc8f48e987556826978b385215150f5e67725331b3794b9b1cca1a5da",
+    "bytes": 7534
+  },
+  "artifact": {
+    "sha256": "11f64c25933d598c69a1cefae68fed343144f00fe076fefec4ea9c96c8607577",
+    "bytes": 193385
+  },
+  "explainer": {
+    "preparedSha256": "14f9cd4fc8e6e46fa0eba081a51833be93b06330acbffd9ff30624a402345f3f",
+    "dependencies": []
+  }
+}

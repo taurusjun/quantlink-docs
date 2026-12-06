@@ -1,0 +1,36 @@
+{
+  "schemaVersion": 1,
+  "receiptId": "f6e5f652-b971-430d-a68f-62bc40a6a8c8",
+  "status": "current",
+  "command": "deliver",
+  "type": "explainer",
+  "input": "/Volumes/DevDisk/git/quantlink-new/quantlink-docs/设计/v4/.archify/explainer-tradebot-async-20261204-223912/candidate.archify.md",
+  "output": "/Volumes/DevDisk/git/quantlink-new/quantlink-docs/设计/v4/.archify/explainer-tradebot-async-20261204-223912/tradebot-async-architecture.html",
+  "specification": {
+    "sha256": "c63154173dab14a49812fe4fc20f967e9f3f3b4658834752b87ee9df108a6478",
+    "bytes": 5111
+  },
+  "artifact": {
+    "sha256": "17c018f335e88e6d431c80f4dc3c88fb34c54f166a1ff6c082e4ebbc41864b94",
+    "bytes": 996591
+  },
+  "explainer": {
+    "preparedSha256": "c2b06079136d051cdf03606309c195e63dbd90020b0561f701bb9937797b7c1a",
+    "dependencies": [
+      {
+        "kind": "diagram-spec",
+        "id": "async-boundary",
+        "inline": true,
+        "sha256": "7d4f2718cdd5a8d1fbdf166d683c0d2a9aa466b87325d8e7213a32c48752b435",
+        "bytes": 1772
+      },
+      {
+        "kind": "diagram-spec",
+        "id": "control-flow",
+        "inline": true,
+        "sha256": "b1add8e6f555242b1b95b7cc2a72306ddbd8f49f796bddc735e84a2949c526cc",
+        "bytes": 1240
+      }
+    ]
+  }
+}

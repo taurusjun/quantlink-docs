@@ -237,3 +237,19 @@
 影响：`002-contract-v4.md` §12/§13、`007` §3.3/§8.1 已改为已决；`OrsResponse` 不含策略字段，`OrderRouter` 因此是必需品而不是优化。
 
 链接：`quantlink-venue-contract/docs/contract-fields.md`、`设计/v4/002-contract-v4.md`、`设计/v4/009-tradebot-strategy-architecture.md` §3.4
+
+---
+
+## 2026-12-06 — TradeBot 设计定稿
+
+状态：accepted
+
+背景：`009` 策略架构、`010` PairArb Java 设计与 fasttrade 骨架设计在 2026-12-06 完成对齐；账本归属（策略自持）、成交幂等键（`eventId` UUIDv7）、`strategyId` 归属已分别裁决，前两项已有 190 上通过的测试。
+
+决定：`009`/`010`/骨架设计定稿，作为 TradeBot 实现基线，不再以 DRAFT 对待。实现顺序按骨架设计 §16：共享端口 → `Strategy` SPI → PairArb 账本 → 多策略隔离。
+
+替代方案：保持 DRAFT、边实现边改设计。不采用，理由是账本归属一旦动摇会重写整个策略层。
+
+影响：实现可以开始。但实现前必须先闭环 `010` §14 的三个未验证项（`tbadmin_agent` header、`daily_init` 交易日归属、`FROZEN`/`MODIFY_*` 是否真不发），并确定 `StateSnapshotStore` 的写入边界（策略直连 DB 还是经 Local Agent）；边界未定则 `010` §9.3 继续视为待修订。未闭环前不进入 190 联调与发布。
+
+链接：`设计/v4/009-tradebot-strategy-architecture.md`、`设计/v4/010-pairarb-strategy-java-design.md`、`quantlink-fasttrade/docs/v4/2026-12-02-fasttrade-pairarb-skeleton-design.md`

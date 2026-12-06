@@ -49,6 +49,9 @@ quantlink-fasttrade/
 
 ## 已完成
 
+- `009`/`010`/骨架设计于 2026-12-06 定稿（评审通过），DECISIONS 新增「TradeBot 设计定稿」。
+- 工作区入口 `AGENTS.md` 补齐（读序、硬规则、memory 契约），并把「所有测试在 190 执行」写成硬规则第 8 条 + 独立章节（含 CTP/Java 路径与 ORS、venue-contract 的复跑命令）。
+- `eventId` 契约测试补齐：ORS `src/infra/EventId.{h,cpp}` + `tests/unit/EventIdTest.cpp`（`ctp_event_id`），contract `OrsContractTest` 三例；190 上 ORS 20/20、contract 9/9 通过；变异验证确认测试能捕获「重发生成」。
 - 骨架设计按 009/010 重写：删除 `StrategyRuntime` 持有账本与 `StrategyDecision`；策略自持订单/成交/仓位/PnL；`TradeBotApp` 只做组合根与事件循环；新增状态所有权表、§0 修正说明。
 - 成交幂等键由事件序号改为 `eventId`（UUIDv7，ORS 生成、重发复用）。
 - 下单时限字段 `TimeInForce` → `OrderDuration`；用途枚举 `QUOTE_LEG1/HEDGE_LEG2` → `QUOTE_LEG_A/HEDGE_LEG_B`，补 `FLAT`。
@@ -89,7 +92,6 @@ quantlink-fasttrade/
 
 ## 未决问题
 
-- `009`/`010`/骨架设计仍是 DRAFT，评审通过才算定稿。
 - `010` §14 三个实现前验证项未闭环：`tbadmin_agent` header、`daily_init` 交易日归属、`FROZEN`/`MODIFY_*` 是否真不发。
 - `ref/003` 的控制面/读模型与 `StateSnapshotStore` 的 DB 归属（谁写 `tbhft_strategy.posdetail`）尚未在部署层面对齐。
 - 真正的中断重发/重连补发路径尚不存在；现有测试锁的是“同一 `ResponseMsg` 不会被重新生成”，新增补发路径时必须复用原 `eventId`。
