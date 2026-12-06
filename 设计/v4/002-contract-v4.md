@@ -119,7 +119,7 @@ exchangeType          uint8         // 公司 ExchangeType
 
 - `padding[20]` 不进入 SBE；它只是 C++ 内存对齐
 - `OrderID` 是公司 ORS 的订单主键，不是 v3 的 `orderRef`
-- `StrategyID` 不在公司 `RequestMsg` 中；如果确实需要，走 Aeron envelope 或 ORS 配置，不先塞进订单主键
+- `StrategyID` 已作为 `strategyId int32` 进入 contract（2026-11-27 落地，见 `quantlink-venue-contract/docs/contract-fields.md`）。语义：随请求上行，仅用于归属和日志；ORS 不用它路由或风控，`OrsResponse` 不回填
 - `Side` 使用公司字节值 `B/S`，还是枚举值，需要在字段字典中固定一种；默认按公司字节值
 
 `RequestType` 对齐公司：
@@ -392,7 +392,7 @@ contract 1.0.0
 ## 13. 待确认
 
 1. `OrsResponse.ExchangeOrderId` 是否严格保留公司 `double` 类型。
-2. `StrategyID` 是否进入 Aeron envelope，还是完全不进 v4。
+2. ~~`StrategyID` 是否进入 Aeron envelope~~ 已决：`strategyId` 是 `OrsRequest` 字段，request-only，不进 `OrsResponse`；TradeBot 用 `clientOrderId -> strategyId` 路由（见 `009` §3.4）。
 3. account query 字段是否按当前 `AccountSnapshot` 全集。
 4. MarketUpdate 是否由 ORS 发布，以及 TradeBot 实际需要哪些字段。
 5. 持仓查询是否也进 contract，还是保持公司 ORS 内部行为。

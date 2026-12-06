@@ -580,7 +580,7 @@ leg A 的 `level` 超出 `validBids/validAsks` 时跳过该档。
 - 到达方向上限时撤掉该方向全部 quote，不再追加；
 - `maxQuoteLevel = 3` 时，level 0/1/2 分别独立判断和报价；
 - 报价价默认使用 leg A 可见档 `bidA[level]/askA[level]`；invisible-book 改善按 §6.1.2 的 `quantAhead` 条件处理；
-- 对冲在途不阻止 leg A 被动报价；只撤 leg A 的主动/平仓 CROSS/MATCH 单；
+- 对冲在途不阻止 leg A 被动报价；leg A 只有 `QUOTE_LEG_A`（报价）和停止阶段 `FLAT`（平仓）两类单，本设计不保留 `tb_origin` 的 CROSS/MATCH 单类型；
 - leg A 部分成交时，仅对冲已成交部分，剩余 quote 是否继续按仓位/价差规则处理。
 
 ### 6.1.1 库存偏斜

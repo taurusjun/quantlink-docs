@@ -100,25 +100,20 @@ accountId / transactionType / exchangeType / strategyId
 
 TB 领域统一使用 `clientOrderId`；wire 字段是 `OrsRequest.orderId`；不新增 `orsOrderId`。
 
-### 3.3 已知契约冲突
+### 3.3 `strategyId` 归属（已决）
 
-实际 SBE schema 有 `strategyId` 字段，`contract-fields.md` 也把它定义为：
+SBE schema 有 `strategyId` 字段，`contract-fields.md` 定义为：
 
 ```text
 strategyId int32 // TB 策略实例 ID；0 表示无策略/外部订单
 ```
 
-但 `002-contract-v4.md` 仍写：
+已决语义（`002-contract-v4.md` 已同步）：
 
-```text
-StrategyID 不在公司 RequestMsg 中；如果需要，走 Aeron envelope 或 ORS 配置
-```
-
-这是待决策项，TradeBot 设计前必须统一：
-
-- `strategyId` 是 contract 字段，还是 SDK/TradeBot 本地归属，还是 Aeron envelope 字段
-- ORS 是否持久化/回填 `strategyId`
-- 策略订单视图如何按 OrderID 归属
+- `strategyId` 是 `OrsRequest` 的 contract 字段，不另走 Aeron envelope；
+- 随请求上行，只用于归属和日志，ORS 不用它做路由或风控；
+- `OrsResponse` 不回填 `strategyId`；
+- TradeBot 的订单归属只靠 `clientOrderId -> strategyId` 路由表（见 `009` §3.4），不依赖回报字段。
 
 ## 4. 订单生命周期依据
 
@@ -167,7 +162,7 @@ v4 状态所有权：
 | TB 执行标签 | TradeBotApp.accountLabel（不是 CTP 账户） |
 | 策略订单视图 | TradeBot |
 | 策略 PnL / 信号 | TradeBot |
-| 订单历史/读模型 | LocalAgent/ReadModel（待确认） |
+| 订单历史/读模型 | LocalAgent/ReadModel（见 `ref/003`） |
 
 重要边界：
 
@@ -178,7 +173,7 @@ v4 状态所有权：
 - TradeBot 不订阅 `AccountSnapshot` / `PositionSnapshot`，不做账户持仓、资金、保证金、账户 PnL、账户风险、账户对账。
 - CTP 账户级风控由 ORS RMS 负责；TradeBot 只做策略级风险。
 - `accountLabel` 是 TradeBot 执行标签，不是 CTP 账户；`AccessClient` 使用自己的 ORS 注册配置，不从 `accountLabel` 推导账户。
-- v4 没有确定 LocalAgent/ReadModel 的持久化模型；TradeBot 若要跨重启恢复策略状态，必须单独设计。
+- 状态交接只有一条：停止时策略同步调用 `StateSnapshotStore.persist(DailySnapshot)`，写 `tbhft_strategy.posdetail` + `daily_init` 文件（`010` §9）。可丢的遥测/审计事实走 `FactOutbox`；两者不能互相替代。不恢复订单、`Phase`、`clientOrderId`。
 
 来源：`001-v4-architecture.md` §9；`003-ors-v4.md` §4.4、§4.5；`004-ors-sdk.md` §3、§5。
 
@@ -187,7 +182,7 @@ v4 状态所有权：
 TradeBot 保留：
 
 - 多策略运行
-- `OrderIDStrategyMap`
+- `clientOrderId -> strategyId` 路由（`009` §3.4）
 - 策略级 `OrderStats` / `OrderMap`
 - `ORSCallBack` 状态处理
 - 策略级 PnL 和信号
@@ -232,11 +227,11 @@ ORS 不负责：
 
 ## 8. 设计前必须决策
 
-1. `strategyId` 的归属：contract / Aeron envelope / TradeBot 本地。
+1. ~~`strategyId` 的归属~~ 已决：`OrsRequest` 字段，request-only，不回流；路由靠 `clientOrderId`（见 §3.3、`009` §3.4）。
 2. `OrderID` 在进程重启和交易日切换时是否重置；与原始 `tb_origin` 语义如何对齐。
 3. ORS 订单 map 的恢复策略：完全依赖公司 ORS，还是需要 TradeBot 读模型补偿。
 4. TradeBot 策略状态是否持久化；持久化到哪里，是否允许反写交易状态。
-5. 多策略隔离级别：已决定一进程一 ORS 实例；同进程 N 个 StrategyRuntime；多账户 = 多进程；不做账户级聚合。
+5. 多策略隔离级别：已决定一进程一 ORS 实例；同进程 N 个策略实例、各自持有账本；多账户 = 多进程；不做账户级聚合。
 6. LocalAgent/ReadModel 是否进入首版；不进入时如何保证运维可见性。
 7. v3 L2 文档全部标记为历史，禁止作为当前实现基线。
 8. TradeBot 不消费 `AccountSnapshot` / `PositionSnapshot`；CTP 账户级风控由 ORS RMS 负责。
