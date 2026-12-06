@@ -9,7 +9,8 @@
 - 数据任务：`006-script-tasks.md`
 - TradeBot 设计依据：`007-tradebot-design-basis.md`
 - PairwiseArbStrategy 研究：`008-pairwise-arb-strategy-research.md`
-- TradeBot StrategyRuntime 目标架构：`009-tradebot-strategy-runtime-design.md`
+- TradeBot 策略架构：`009-tradebot-strategy-architecture.md`
+- PairArbStrategy Java 设计：`010-pairarb-strategy-java-design.md`
 - ORS 实施计划：`plans/2026-11-26-ors-implementation.md`
 - ORS 基线比较：`ref/001-ors-baseline-comparison.md`
 - Pairwise 业务表与 tb 映射：`ref/002-pairwise-business-tb-mapping.md`

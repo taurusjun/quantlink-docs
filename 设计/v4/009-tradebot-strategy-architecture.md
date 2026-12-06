@@ -1,0 +1,359 @@
+# 009 TradeBot 策略架构（v4）
+
+- 状态：DRAFT，待评审
+- 日期：2026-12-06
+- 范围：TradeBot 多策略组合、事件循环、订单路由、策略 SPI、账本所有权
+- 依据：`001`、`007`、`008`、`010`，以及 `tb_origin` 的 `ExecutionStrategy` / `PairwiseArbStrategy`
+- 不包含：具体策略公式、实现代码、排期
+
+## 1. 结论
+
+每个策略实例自己拥有订单、成交、仓位和 PnL；`TradeBotApp` 只做组合根、事件循环、共享端口和路由，不再持有第二份账本。
+
+```text
+TradeBotApp
+├─ AccessClient
+├─ MarketDataRouter
+├─ OrderRouter
+├─ FactOutbox
+├─ Clock
+└─ Map<StrategyId, Strategy>
+   ├─ PairArbStrategy
+   │  ├─ 两腿订单/成交/仓位/PnL
+   │  └─ 策略状态机
+   └─ MarketMakerStrategy
+```
+
+## 2. 设计决策
+
+| # | 决策 | 理由 |
+|---|---|---|
+| D1 | 策略实例是订单/成交/仓位/PnL 的唯一写者 | 腿间决策和账本必须在同一个事件边界内完成 |
+| D2 | `TradeBotApp` 只做组合根和事件循环 | 避免应用层再维护一份策略状态 |
+| D3 | `OrderRouter` 只做 `clientOrderId -> strategyId` 路由 | 订单归属只在路由层，不在账本层 |
+| D4 | 策略通过 `ExecutionCommandGateway` 发单/撤单 | 执行机制隔离，策略不直接依赖 AccessClient |
+| D5 | 策略入口是事件回调 | 策略自己记账，事件处理直接更新账本 |
+| D6 | 成交幂等依赖事件唯一 ID | `clientOrderId` 只标识订单，不能标识每一笔成交 |
+| D7 | 策略停止时用 `StateSnapshotStore` 交接状态 | `daily_init` 不是可丢审计日志 |
+
+## 3. 边界
+
+### 3.1 TradeBotApp
+
+负责：
+
+```text
+创建 AccessClient / MarketDataRouter / OrderRouter / FactOutbox
+创建策略实例并注入 ExecutionCommandGateway
+运行单线程事件循环
+把行情/回报/定时/控制事件分发给对应策略
+隔离单个策略异常
+```
+
+不负责：
+
+```text
+订单状态
+成交入账
+仓位
+PnL
+策略私有状态
+```
+
+### 3.2 AccessClient
+
+共享的 ORS/Aeron 接入层：
+
+```text
+连接、登录、会话状态
+发送 OrderIntent
+接收 ExecutionEvent
+接收 MarketDataEvent
+```
+
+`AccessClient` 不判断订单属于哪条腿，也不维护策略账本。
+
+### 3.3 MarketDataRouter
+
+把 SDK 的 `MarketDataEvent` 按 `InstrumentId` 或 `symbol` 分发给订阅该合约的策略。  
+行情事件本身不包含策略语义。
+
+### 3.4 OrderRouter
+
+只维护：
+
+```text
+clientOrderId -> strategyId
+```
+
+规则：
+
+- `clientOrderId` 必须在发送前注册；
+- 未知 `clientOrderId` 的回报不猜测归属，记 orphan + 告警；
+- `OrderRouter` 不修改订单状态、不更新仓位、不计算 PnL。
+
+### 3.5 Strategy
+
+策略负责：
+
+```text
+自己的订单状态机
+自己的成交账本
+自己的仓位和 PnL
+自己的策略状态机
+自己的风险判断
+```
+
+策略不直接访问：
+
+```text
+AccessClient
+CTP 账户
+其他策略的订单/仓位
+全局当前策略
+```
+
+## 4. Strategy SPI
+
+```java
+interface Strategy {
+    StrategyId id();
+
+    void onStart(StrategyStartContext ctx);
+    void onMarketData(MarketDataEvent event);
+    void onExecutionEvent(ExecutionEvent event);
+    void onTimer(TimerEvent event);
+    void onControl(ControlEvent event);
+
+    StrategyHealth health();
+}
+```
+
+策略在自己的事件处理中更新账本，并通过 `ExecutionCommandGateway` 发单/撤单。
+
+## 5. StrategyStartContext
+
+```java
+record StrategyStartContext(
+        StrategyId strategyId,
+        DailySnapshot dailySnapshot,
+        SessionState session,
+        LocalDate tradingDay,
+        Instant startedAt) {}
+```
+
+`dailySnapshot` 只包含启动恢复所需的策略状态，由策略自己应用。  
+`onStart` 一个交易日只应用一次，幂等键为 `(strategyId, tradingDay)`。
+
+## 6. MarketDataEvent
+
+直接使用 SDK 类型：
+
+```java
+com.quantlink.ors.sdk.MarketDataEvent
+```
+
+依赖字段：
+
+```text
+symbol
+sequence
+exchangeTimestamp / localTimestamp
+validBids / validAsks
+bids: List<PriceLevel>
+asks: List<PriceLevel>
+```
+
+- `bids/asks` 是固定槽位；`validBids/validAsks` 表示有效前缀；
+- 不保证尾部为空，不能把 `bids.size()` 当有效档数；
+- `symbol` 到策略腿的映射由策略配置完成；
+- 订单回报和行情回报是不同的类型，不能混用。
+
+## 7. OrderIntent
+
+`OrderIntent` 是共享下单语言：
+
+```java
+record OrderIntent(
+        StrategyId strategyId,
+        InstrumentId instrument,
+        String groupId,
+        LegId legId,
+        OrderPurpose purpose,
+        Side side,
+        Offset offset,
+        OrderType type,
+        double price,
+        long qty,
+        OrderDuration duration,
+        Dependency dependency,
+        String decisionId,
+        String reason) {}
+```
+
+规则：
+
+- `OrderType` 使用 contract 的 `LIMIT / MARKET`；
+- IOC 使用 `OrderDuration.IOC`，不要造 `OrderType.IOC`；
+- `Offset` 映射 contract 的 `PositionDirection`：
+  - `QUOTE_LEG_A` / `HEDGE_LEG_B` 用 OPEN；
+  - `FLAT` 用 CLOSE；
+- `OrderIntent` 不包含 `clientOrderId`，由执行适配器分配；
+- `Dependency` 只用于审计关联，不驱动执行等待。
+
+## 8. ExecutionCommandGateway
+
+```java
+interface ExecutionCommandGateway {
+    CommandOutcome submit(OrderIntent intent);
+    CommandOutcome cancel(ClientOrderId id);
+}
+
+sealed interface CommandOutcome {
+    record Sent(ClientOrderId id) implements CommandOutcome {}
+    record NotSent(String reason, boolean retryable) implements CommandOutcome {}
+}
+```
+
+规则：
+
+- `submit` 分配 `clientOrderId`；
+- 发送前注册到 `OrderRouter`；
+- `Sent` 只表示发送调用成功，不等于 ACK；
+- `NotSent` 表示本地/传输失败，订单未发出；
+- 执行适配器不修改策略账本。
+
+## 9. ExecutionEvent
+
+`ExecutionEvent` 是从 ORS 进入策略的回报事件：
+
+```java
+sealed interface ExecutionEvent {
+    UUID eventId();
+
+    record Ack(
+            UUID eventId, ClientOrderId id, Instant at) implements ExecutionEvent {}
+
+    record Fill(
+            UUID eventId, ClientOrderId id,
+            long qty, double price, Instant at) implements ExecutionEvent {}
+
+    record Canceled(
+            UUID eventId, ClientOrderId id, Instant at) implements ExecutionEvent {}
+
+    record CancelRejected(
+            UUID eventId, ClientOrderId id,
+            long errorCode, String reason, Instant at) implements ExecutionEvent {}
+
+    record Rejected(
+            UUID eventId, ClientOrderId id,
+            long errorCode, String reason, Instant at) implements ExecutionEvent {}
+
+    record Expired(
+            UUID eventId, ClientOrderId id, Instant at) implements ExecutionEvent {}
+}
+```
+
+`eventId` 是 ORS 在创建执行事件时生成一次的 UUIDv7，用于：
+
+```text
+成交幂等
+迟到回报去重
+审计关联
+```
+
+规则：
+
+- 同一事件重发必须复用同一个 `eventId`；
+- ORS 不能每次重发重新生成 UUIDv7；
+- `FillKey = eventId`；
+- `clientOrderId` 只标识订单，不能作为成交级幂等键。
+
+`OrsResponse.eventId` 和 SDK `OrsResponseEvent.eventId` 已定义，类型为 UUIDv7。
+
+## 10. 订单生命周期
+
+```text
+SUBMITTING
+  -> ACKED
+  -> PARTIALLY_FILLED
+  -> FILLED
+
+ACKED / PARTIALLY_FILLED
+  -> CANCEL_PENDING
+  -> CANCELED
+  -> ACKED / PARTIALLY_FILLED   // 撤单拒绝
+
+SUBMITTING / ACKED
+  -> REJECTED / EXPIRED
+```
+
+规则：
+
+- 终态订单的状态不可变；
+- 终态订单收到迟到成交，成交事实仍必须进入 `FillLedger/Position/PnL`，不能只记审计；
+- 成交数量不得超过订单量；
+- 同一 `eventId` 的成交只能入账一次；
+- 撤单拒绝回到撤单前状态，不新增稳定状态；
+- `CANCEL_PENDING` 期间的部分成交保持 `CANCEL_PENDING`，全成才 `FILLED`；
+- `FROZEN`、`MODIFY_*` 当前不支持，收到即 `FAILED` 并告警。
+
+## 11. 风控与 PnL
+
+风控和 PnL 都由策略自己负责：
+
+```text
+策略级风险检查
+策略级 PnL
+策略级仓位
+策略级每日交接
+```
+
+共享的 `StrategyRisk` 只作为可选工具，不拥有状态、不替策略记账。  
+`daily_init` 的字段、读入、写出和 `StateSnapshotStore` 由具体策略定义；PairArb 见 010。
+
+## 12. 多策略
+
+```text
+一个进程 = 一个 TradeBotApp
+一个 TradeBotApp = 一个事件循环
+一个事件循环 = N 个策略
+```
+
+- N 个策略不共享订单、成交、仓位、PnL；
+- 共享 `AccessClient`、`MarketDataRouter`、`OrderRouter`、`FactOutbox`、`Clock`；
+- 单个策略抛异常时，`TradeBotApp` 标记该策略 `FAILED` 并停止它，其他策略继续；
+- 这是异常隔离，不是 JVM 级故障隔离。
+
+## 13. 与 tb_origin 的对应
+
+| tb_origin | 本设计 |
+|---|---|
+| `m_orderIDStrategyMap` | `OrderRouter` |
+| `ExecutionStrategy` 账本 | 策略自己的 `Order/Fill/Position/Pnl` |
+| `m_netpos` / `m_netPNL` | 策略 `Position` / `PnlBook` |
+| `m_pnl` / `m_maxPNL` | 策略级 `Carry` |
+| `daily_init` | 策略 `DailySnapshot` |
+| `SaveMatrix2` | 策略 `StateSnapshotStore` |
+| `m_simConfig` / 全局指针 | 构造注入的配置 |
+| 多策略全局状态 | 每策略独立实例 |
+
+实现采用组合和构造注入；配置、账本和状态都由策略实例持有。
+
+## 14. 实施顺序
+
+1. 共享层：`AccessClient`、`MarketDataRouter`、`OrderRouter`、`ExecutionCommandGateway`。
+2. `Strategy` SPI 和 `StrategyStartContext`。
+3. `ExecutionEvent` 的 `eventId/errorCode` 契约。
+4. PairArb 策略账本和状态机（见 010）。
+5. 多策略组合和异常隔离。
+6. 回放/重连/迟到回报测试。
+
+## 15. Review 重点
+
+1. `Strategy` 的事件回调和账本所有权是否完整。
+2. `ExecutionEvent.eventId` 的 contract/SDK 来源。
+3. 迟到成交在终态订单上的反向/修正路径。
+4. `OrderIntent` 的 `Offset/PositionDirection` 映射。
+5. `OrderRouter` 注册时机和 orphan 处理。
+6. `daily_init` 的读模型/写模型是否只有一个。

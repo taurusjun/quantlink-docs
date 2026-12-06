@@ -1,0 +1,1046 @@
+# 010 PairArbStrategy Java 设计
+
+- 状态：DRAFT，待评审
+- 日期：2026-12-05
+- 范围：PairArb 的领域状态、两腿账本、订单状态机、停止流程、`daily_init` 交接
+- 依据：`001`、`007`、`008`、`009`，以及 `tb_origin` 的 `PairwiseArbStrategy` / `ExecutionStrategy`
+- 不包含：实现代码、排期、MarketMaker、Local Agent 存储表、共享 SPI 的修订
+
+## 1. 结论
+
+`PairArbStrategy` 是唯一的状态边界。它直接持有两条腿、价差状态和策略级 PnL，不经过第二个“单腿边界”。
+
+```text
+PairArbStrategy
+├─ PairArbConfig
+├─ Leg legA
+│  ├─ LegId
+│  ├─ InstrumentSpec
+│  ├─ MarketDataEvent latestMarket
+│  └─ LegLedger
+│     ├─ OrderBook -> Order
+│     ├─ LegFillLedger -> Fill
+│     ├─ Position
+│     └─ PnlBook
+├─ Leg legB（结构同 legA）
+├─ SpreadState
+├─ Phase / StopStage
+├─ Carry
+└─ 端口：ExecutionCommandGateway / StateSnapshotStore / FactOutbox / Clock
+```
+
+领域对象中只有 `PairArbStrategy` 对外可见；配置和事件是共享类型。`Leg`、`LegLedger`、`Order`、`OrderBook`、`Position`、`PnlBook`、`SpreadState` 都是包级私有。
+
+对象是否保留，只看它是否有状态、行为、不变量和消费者；不按术语分层。
+
+## 2. 设计原则
+
+1. **一个状态边界**
+   一个行情/回报回调内，订单、成交、仓位、PnL、敞口一次更新完；不为单腿再划第二个事务边界。
+
+2. **先落本地状态，再调用外部端口**
+   `Order` 先进入 `SUBMITTING`，再调用 `ExecutionCommandGateway`；发送失败不回滚本地账本。
+
+3. **只保留有行为的对象**
+   没有独立行为、没有生命周期、没有消费者的容器不建类。
+
+4. **共享类型不重复造**
+   `OrderIntent`、`MarketDataEvent`、`ExecutionEvent`、`OrderRouter` 属于 009/contract 的共享语言；010 只说明 PairArb 需要什么，不另起一套名字。
+
+5. **失败关闭**
+   缺 `daily_init`、行情无效、未知成交、快照写失败，都进入 `FAILED` 或停止新单，不猜。
+
+## 3. 状态边界和不变量
+
+### 3.1 唯一写者
+
+`PairArbStrategy` 是两腿状态的唯一写者。外部只能通过它的入口方法提交事件，不能拿到可变 `Leg`、`Order`、`Position` 直接修改。
+
+```text
+行情 -> PairArbStrategy
+回报 -> PairArbStrategy
+定时 -> PairArbStrategy
+控制 -> PairArbStrategy
+
+PairArbStrategy -> LegLedger -> Order / Fill / Position / PnlBook
+PairArbStrategy -> ExecutionCommandGateway
+```
+
+`LegLedger` 的 `Order`/`Position`/`PnlBook` 修改方法全部包级私有。对外只提供只读快照：
+
+```java
+OrderView / PnlSnapshot / StrategyHealth
+```
+
+### 3.2 不变量
+
+| # | 不变量 | 违反时 |
+|---|---|---|
+| I1 | 一笔订单的累计成交量不得超过下单量 | 拒绝该成交，记异常，策略 `FAILED` |
+| I2 | 同一成交事件只能入账一次 | 重复事件计数，不重复更新仓位/PnL |
+| I3 | 订单成交、`LegFillLedger`、`Position`、`PnlBook` 必须同一次更新 | 不允许只更新其中一部分 |
+| I4 | 净仓为 0 时均价必须为 0；净仓非 0 时均价必须为正 | 恢复或成交后校验失败，`FAILED` |
+| I5 | 策略净 PnL = `carry + legA.net + legB.net` | `carry` 只在策略级，不进入任何一腿的 `realized` |
+| I6 | 终态订单的状态不可再变，但迟到成交事实必须入账 | 迟到成交更新 Fill/Position/PnL；订单状态保持终态 |
+| I7 | 停止快照前，两腿所有订单必须终态 | 未终态则继续撤单/等待，超时 `FAILED` |
+| I8 | `daily_init` 一个交易日只应用一次 | 重复启动不重读，幂等键为 `(strategyId, tradingDay)` |
+| I9 | 快照必须能写回旧格式并被下一日读回同样状态 | round-trip 测试失败则不得上线 |
+| I10 | 未知 `clientOrderId` 的成交不得猜测归属 | 记 orphan，告警，不入账 |
+
+## 4. 最小对象模型
+
+| 对象 | 职责 | 可见性 |
+|---|---|---|
+| `PairArbStrategy` | 状态机、事件编排、停止收敛、策略级 PnL、端口调用 | public |
+| `Leg` | 固定腿槽位：身份、合约、最新行情、账本引用 | package-private |
+| `LegLedger` | 单腿订单+成交+仓位+PnL 的原子更新 | package-private |
+| `Order` | 唯一有生命周期的订单状态机 | package-private |
+| `OrderBook` | `Map<ClientOrderId, Order>`，查询用循环 | package-private |
+| `LegFillLedger` | 成交事实、幂等、按单查询 | package-private |
+| `Position` | 净仓、均价、平仓已实现增量 | package-private |
+| `PnlBook` | 单腿已实现/未实现/费用/净额 | package-private |
+| `SpreadState` | 当前价差、EWMA、外部偏移 | package-private |
+| `QuotePolicy` | leg A 挂/撤的纯决策 | package-private |
+| `HedgePolicy` | leg B 对冲的纯决策 | package-private |
+| `RiskPolicy` | 数据质量、偏离、拒绝数、时段、持仓上限 | package-private |
+
+`LegLedger` 是策略内部组件，不是第二个事务边界；它的所有修改方法都由 `PairArbStrategy` 调用。
+
+`OrderBook` 只做 `Map<ClientOrderId, Order>` 查询。PnL 公式直接放在 `Position` / `PnlBook`；`OrderSizer`、深度价、时段判断作为私有方法，不单独建服务。
+
+### 4.1 配置
+
+```java
+record InstrumentSpec(
+        InstrumentId id,
+        String symbol,
+        String exchange,
+        String legacyBaseName,
+        double tickSize,
+        long lotSize,
+        boolean sendInLots,
+        double multiplier,
+        FeeSchedule fees) {}
+
+record PairArbConfig(
+        InstrumentSpec legA,
+        InstrumentSpec legB,
+        QuoteParams quote,
+        HedgeParams hedge,
+        RiskParams risk,
+        SessionParams session) {}
+```
+
+`PairArbConfig` 是 `InstrumentSpec` 的唯一所有者；`Leg` 共享同一个不可变实例，不复制字段。
+
+| 参数组 | 至少包含 |
+|---|---|
+| `QuoteParams` | `alpha`、`beginPlace`、`longPlace`、`shortPlace`、`beginRemove`、`longRemove`、`shortRemove`、`bidSize`、`askSize`、`bidMaxSize`、`askMaxSize`、`maxSize`、`maxQuoteLevel`、`supportingOrders`、`fixSize`、`fadeTicks`、`avgSpreadAway` |
+| `HedgeParams` | `hedgeThreshold`、`slop`、`maxOpenHedgeOrders`、`minInterval` |
+| `RiskParams` | `rejectLimit`、`maxDrawdown`、`staleAfter` |
+| `SessionParams` | `endTime`、`endTimeAgg` |
+
+### 4.2 公开入口
+
+```java
+final class PairArbStrategy {
+    void onStart(DailySnapshot snapshot, SessionState session);
+    void onMarketData(MarketDataEvent event);
+    void onExecutionEvent(ExecutionEvent event);
+    void onTimer(TimerEvent event);
+    void onControl(ControlEvent event);
+    StrategyHealth health();
+}
+```
+
+运行时适配器把 009 的事件转成这些入口；009 的 `Strategy` SPI 修订另立文档。  
+`PairArbStrategy` 持有 `ExecutionCommandGateway`，`LegLedger` 不直接调用网关。
+
+### 4.3 LegLedger 契约
+
+```java
+Order recordSubmit(OrderIntent intent, Instant now);
+void onAck(ClientOrderId id, UUID eventId, Instant at);
+void onCancelPending(ClientOrderId id, Instant at);
+FillOutcome onFill(Fill fill);
+void onCancelConfirmed(ClientOrderId id, Instant at);
+void onCancelRejected(ClientOrderId id, String reason, Instant at);
+void onRejected(ClientOrderId id, String reason, Instant at);
+void onExpired(ClientOrderId id, Instant at);
+void mark(MarketDataEvent market);
+long openQty(OrderPurpose purpose, Side side);
+int openCount(OrderPurpose purpose, Side side);
+boolean allTerminal();
+```
+
+`recordSubmit` 只创建本地 `SUBMITTING` 订单，不发单。  
+`PairArbStrategy` 先调用 `recordSubmit`，再调用网关；网关返回 `NotSent` 时把订单标记为本地拒绝。
+
+## 5. 关键类型
+
+### 5.1 行情输入
+
+直接使用 SDK 的 `MarketDataEvent`：
+
+```java
+com.quantlink.ors.sdk.MarketDataEvent
+```
+
+不另造同义类型。PairArb 依赖：
+
+```text
+symbol
+sequence
+exchangeTimestamp / localTimestamp
+validBids / validAsks
+
+bids: List<PriceLevel>
+asks: List<PriceLevel>
+```
+
+`PriceLevel` 至少包含 `price`、`quantity`。  
+`symbol` 通过 `InstrumentSpec.symbol` 映射到 leg A 或 leg B。
+
+SDK 固定解码 20 个槽位；`validBids/validAsks` 是有效前缀，尾部不保证为 0，可能是上一次的旧值。深度计算必须使用 `validBids/validAsks`，不要用 `bids.size()` 判断有效档数。
+
+策略入口校验：
+
+```text
+0 <= validBids <= bids.size()
+0 <= validAsks <= asks.size()
+```
+
+不满足则行情无效。
+
+权威数据检查：
+
+```text
+bidPx[0] <= 0 || askPx[0] <= 0        -> 无效
+bidPx[0] > MAX_DOUBLE_VALUE           -> 无效
+askPx[0] > MAX_DOUBLE_VALUE           -> 无效
+```
+
+`MAX_DOUBLE_VALUE = 999999999999.0`，与权威一致。
+
+`staleAfter` 和 timer 收盘检查是可靠性增强，不是权威策略层行为；如果目标是严格行为对齐，应关闭它们或单独评审。
+
+### 5.2 价差状态
+
+```java
+final class SpreadState {
+    private double current;
+    private double ewma;
+    private double externalOffset;
+
+    void updateCurrent(double midA, double midB);
+    void updateEwma();
+    void setExternalOffset(double offset);
+    void restore(double avgPx);
+    double effective();
+}
+```
+
+规则：
+
+```text
+只有 leg A tick：
+  spread.updateCurrent(midA, midB)
+
+  RiskPolicy:
+    if abs(current - effective) > tickSize * avgSpreadAway:
+        is_valid_mkdata = false
+        EXITING(SPREAD_AWAY)
+        return
+
+  spread.updateEwma()
+  effective = ewma + externalOffset
+```
+
+- `mid = (bid + ask) / 2`；
+- `current` 和 `ewma` 都只在 leg A tick 更新；
+- leg B tick 只更新 leg B 盘口/深度价，不更新 `current/ewma`；
+- 先做 `current -> AVG_SPREAD_AWAY` 检查，再更新 EWMA，顺序与权威一致；
+- `effective` 只在 `ewma` 或 `externalOffset` 变化时变化；
+- `restore(avgPx)` 用 `daily_init.avgPx` 作为 EWMA 种子；
+- `externalOffset` 由运行时通过 `ControlEvent` 注入。
+
+### 5.3 订单
+
+```java
+enum OrderState {
+    SUBMITTING,
+    ACKED,
+    PARTIALLY_FILLED,
+    FILLED,
+    CANCEL_PENDING,
+    CANCELED,
+    REJECTED,
+    EXPIRED
+}
+
+enum OrderPurpose { QUOTE_LEG_A, HEDGE_LEG_B, FLAT }
+enum OrderType { LIMIT, MARKET }
+enum OrderDuration { DAY, IOC }
+```
+
+`Order` 字段：
+
+```text
+clientOrderId
+instrument
+legId
+purpose
+side
+price
+qty
+filledQty
+offset
+type / duration
+state
+cancelAttempts
+createdAt / updatedAt / terminalAt
+```
+
+`Order` 只保留执行和账本字段。`offset` 映射 contract 的 `PositionDirection`：`QUOTE_LEG_A/HEDGE_LEG_B` 用 OPEN，`FLAT` 用 CLOSE。`OrderIntent.dependency` 只作为审计标签，执行层不据此建等待器。
+
+终态：
+
+```text
+FILLED / CANCELED / REJECTED / EXPIRED
+```
+
+状态转移：
+
+| 当前 | 事件 | 下一状态 | 说明 |
+|---|---|---|---|
+| `SUBMITTING` | ACK | `ACKED` | 正常确认 |
+| `SUBMITTING` | FILL | `ACKED` -> 按成交量进入 `PARTIALLY_FILLED/FILLED` | 成交先于 ACK，隐式补 ACK |
+| `SUBMITTING` | 本地/远端拒绝 | `REJECTED` | 订单未生效 |
+| `ACKED` | 部分成交 | `PARTIALLY_FILLED` | 累计成交量 |
+| `ACKED` / `PARTIALLY_FILLED` | 全部成交 | `FILLED` | 终态 |
+| `ACKED` / `PARTIALLY_FILLED` | 发撤 | `CANCEL_PENDING` | 只有已 ACK 的单才可撤 |
+| `CANCEL_PENDING` | 撤单确认 | `CANCELED` | 终态；已有部分成交也保留 |
+| `CANCEL_PENDING` | 撤单拒绝 | `ACKED` 或 `PARTIALLY_FILLED` | `cancelAttempts++`，不是终态 |
+| `CANCEL_PENDING` | 部分成交 | `CANCEL_PENDING` | 继续等撤单确认 |
+| `CANCEL_PENDING` | 全部成交 | `FILLED` | 终态 |
+| `SUBMITTING` | 超时未 ACK | `FAILED` 由策略处理 | 不发撤；等对账或人工 |
+
+补充规则：
+
+- `fill` 必须满足 `filledQty + qty <= order.qty`；
+- 同一 `eventId` 的成交只入账一次；重复事件通过 `FillKey` 忽略；
+- 终态订单收到迟到成交：订单状态不变，但成交必须进入 `LegFillLedger/Position/PnlBook`；撤单回报只记审计；
+- 撤单拒绝按事件处理：回到 `ACKED` 或 `PARTIALLY_FILLED`，不新增稳定状态；
+- `FROZEN`、`MODIFY_*` 当前不支持：收到即标记策略 `FAILED`，不静默忽略；
+- 停止流程不撤 `SUBMITTING` 订单，先等 ACK 或超时。
+
+### 5.4 成交和账本
+
+```java
+record Fill(
+    ClientOrderId orderId,
+    UUID eventId,
+    long qty,
+    double price,
+    Instant at) {}
+```
+
+`LegFillLedger`：
+
+```text
+Map<UUID, Fill> applied
+FillOutcome onFill(Fill fill)
+```
+
+`FillKey = eventId`（UUIDv7）。`eventId` 由 ORS 在创建执行事件时生成一次，同一事件重发必须复用同一个 UUIDv7；不能由策略或 SDK 重新生成。
+
+`FillOutcome`：
+
+```text
+APPLIED   已入账
+DUPLICATE 重复，不更新仓位/PnL
+ORPHAN    未知订单，记事实并告警
+```
+
+成交入账顺序：
+
+```text
+1. 找 Order
+2. 校验状态、数量、eventId 是否已处理
+3. 更新 Order.filledQty / state
+4. 写 LegFillLedger
+5. Position.applyFill
+6. PnlBook.applyRealized / fee
+7. 更新策略 exposure / carry
+8. 发事实
+```
+
+任一步失败，不能留下半更新状态。
+
+### 5.5 仓位和 PnL
+
+```java
+final class Position {
+    private long netQty;
+    private double avgPrice;
+
+    long netQty();
+    double avgPrice();
+    RealizedDelta applyFill(Side side, long qty, double price);
+}
+```
+
+`Position` 构造时持有 `InstrumentSpec`/`multiplier`，`applyFill` 不再每次传 multiplier。
+
+成交方向：
+
+```text
+tradeSign = BUY ? +1 : -1
+positionSign = sign(netQty)
+```
+
+开仓/同向加仓：
+
+```text
+q == 0 或 sign(q) == tradeSign:
+  avg' = (abs(q) * avg + qty * price) / (abs(q) + qty)
+  q'   = q + tradeSign * qty
+```
+
+反向减仓：
+
+```text
+closed = min(abs(q), qty)
+realized += closed * (price - avg) * positionSign * multiplier
+q' = q + tradeSign * closed
+
+若 qty > closed:
+  remaining = qty - closed
+  q' = tradeSign * remaining
+  avg' = price
+```
+
+净仓为 0 时 `avgPrice = 0`。  
+开仓也计费。
+
+费用：
+
+```text
+fee = feeRate * price * qty * multiplier + perContract * qty
+```
+
+未实现：
+
+```text
+mark = 多头用 bid，空头用 ask
+unrealized = q * (mark - avg) * multiplier
+```
+
+单腿净额：
+
+```text
+legNet = realized + unrealized - fees
+```
+
+策略净额：
+
+```text
+pairNet = carry.pnl + legA.net() + legB.net()
+```
+
+`carry` 只在 `PairArbStrategy`，不进入任何一腿的 `realized`。  
+`PnlBook` 不持有 `carry`、不持有策略峰值。
+
+### 5.6 策略级 Carry
+
+```java
+record Carry(double pnl, double peakPnl) {}
+```
+
+- `carry.pnl` 来自 `daily_init.pnl`；
+- `carry.peakPnl` 来自 `daily_init.max_pnl`；
+- 每次 `pairNet` 更新后更新策略峰值；
+- 回撤 = `peakPnl - pairNet`；
+- `PnlBook` 只负责单腿，不参与策略峰值。
+
+## 6. 行为规则
+
+### 6.1 报价：只有 leg A
+
+leg B 不被动报价。leg B 只在对冲时发 `LIMIT + OrderDuration.IOC`。
+
+leg B 的深度价不是成交量加权 VWAP，而是权威 `calculate_vwap_px()` 的语义：
+
+```text
+depthBidPrice:
+  if validBids <= 0: 无效
+  price = bidPx[validBids - 1] - fadeTicks * tickSize
+
+  sum = 0
+  for level = 0 .. validBids - 1:
+    sum += bidQty[level]
+    if sum >= fixSize:
+      price = bidPx[level]
+      break
+
+depthAskPrice:
+  if validAsks <= 0: 无效
+  price = askPx[validAsks - 1] + fadeTicks * tickSize
+
+  sum = 0
+  for level = 0 .. validAsks - 1:
+    sum += askQty[level]
+    if sum >= fixSize:
+      price = askPx[level]
+      break
+```
+
+说明：
+
+- 它不是成交量加权均价；
+- 深度不足时用最后一档 ± `fadeTicks * tickSize`；
+- `fixSize` 和 `bidQty/askQty` 必须同一单位；
+- `validBids/validAsks` 为 0 时，深度价无效，不报价；
+- `bidPx[i]` / `bidQty[i]` 对应 SDK `bids.get(i).price()` / `quantity()`；ask 同理；
+- 队列位置 `quantAhead` 留给后续版本。
+
+```text
+for level = 0 .. maxQuoteLevel - 1:
+  LongSpread  = bidA[level] - depthBidPrice
+  ShortSpread = askA[level] - depthAskPrice
+```
+
+`maxQuoteLevel` 默认 3，与权威 `MAX_QUOTE_LEVEL` 一致。  
+leg A 的 `level` 超出 `validBids/validAsks` 时跳过该档。
+
+先执行撤单检查：
+
+```text
+遍历 leg A 的 bid quote：
+  if order.price - depthBidPrice > effective - bidRemove
+     && order.state in {ACKED, PARTIALLY_FILLED}:
+       cancel
+
+遍历 leg A 的 ask quote：
+  if order.price - depthAskPrice < effective + askRemove
+     && order.state in {ACKED, PARTIALLY_FILLED}:
+       cancel
+```
+
+再逐档报价：
+
+```text
+卖出 leg A：
+  if ShortSpread > effective + askPlace:
+    sellPrice = askA[level]
+
+    if legA.netQty <= -askMaxSize:
+      cancel all ask quotes
+    else if askOpenCount > supportingOrders
+         || askOpenQty + (-legA.netQty) >= askMaxSize:
+      if no ask quote at sellPrice && sellPrice < worstAskPrice:
+        cancel worstAskPrice
+    else:
+      qty = min(askSize, askMaxSize + legA.netQty - askOpenQty)
+      if qty > 0 && no ask quote at sellPrice:
+        submit sell quote
+
+买入 leg A：
+  if LongSpread < effective - bidPlace:
+    buyPrice = bidA[level]
+
+    if legA.netQty >= bidMaxSize:
+      cancel all bid quotes
+    else if bidOpenCount > supportingOrders
+         || bidOpenQty + legA.netQty >= bidMaxSize:
+      if no bid quote at buyPrice && buyPrice > worstBidPrice:
+        cancel worstBidPrice
+    else:
+      qty = min(bidSize, bidMaxSize - legA.netQty - bidOpenQty)
+      if qty > 0 && no bid quote at buyPrice:
+        submit buy quote
+```
+
+约束：
+
+- `askOpenCount/askOpenQty` 只统计 leg A 的 quote ask 单；bid 同理；
+- `supportingOrders` 的比较是 `>`，不是 `>=`；
+- 同价已有订单时不重复发；
+- 到达方向上限时撤掉该方向全部 quote，不再追加；
+- `maxQuoteLevel = 3` 时，level 0/1/2 分别独立判断和报价；
+- v1 报价价使用 leg A 可见档 `bidA[level]/askA[level]`；`GetBidPrice_first/GetAskPrice_first` 的 invisible-book 改善不复制，因为 SDK 没有 `quantAhead`；
+- 对冲在途不阻止 leg A 被动报价；只撤 leg A 的主动/平仓 CROSS/MATCH 单；
+- leg A 部分成交时，仅对冲已成交部分，剩余 quote 是否继续按仓位/价差规则处理。
+
+### 6.1.1 库存偏斜
+
+权威 `SetThresholds()` 使用 leg A 净仓做线性偏斜，同时影响 place 和 remove：
+
+```text
+q = legA.netQty
+
+若两腿 sendInLots 都为 true：
+  M = max(bidMaxSize, askMaxSize)      // 手
+否则：
+  M = maxSize * legA.lotSize           // 合约数量
+
+若 M <= 0：配置非法
+
+q == 0:
+  bidPlace = askPlace = beginPlace
+  bidRemove = askRemove = beginRemove
+
+q > 0:
+  bidPlace  = beginPlace + (longPlace - beginPlace) * q / M
+  askPlace  = beginPlace - (beginPlace - shortPlace) * q / M
+  bidRemove = beginRemove + (longRemove - beginRemove) * q / M
+  askRemove = beginRemove - (beginRemove - shortRemove) * q / M
+
+q < 0:
+  bidPlace  = beginPlace + (beginPlace - shortPlace) * q / M
+  askPlace  = beginPlace - (longPlace - beginPlace) * q / M
+  bidRemove = beginRemove + (beginRemove - shortRemove) * q / M
+  askRemove = beginRemove - (longRemove - beginRemove) * q / M
+```
+
+约束：
+
+- `longPlace >= beginPlace >= shortPlace`；
+- `longRemove >= beginRemove >= shortRemove`；
+- `M > 0`；否则配置非法；
+- `q` 与 `M` 必须同单位：`sendInLots` 时都用 lots，否则都用合约数量；
+- 数量受 `BID_SIZE/ASK_SIZE`、`BID_MAX_SIZE/ASK_MAX_SIZE`、`SUPPORTING_ORDERS` 限制；
+- 行情无效或 `Phase != QUOTING` 时不新增 leg A 报价。
+
+### 6.2 对冲：leg B
+
+敞口：
+
+```text
+exposure =
+    legA.netQty
+  + legB.netQty
+  - legB.sellOpenQty
+  + legB.buyOpenQty
+```
+
+对冲触发：
+
+1. leg A 有成交；
+2. `abs(exposure) >= hedgeThreshold`；
+3. 距上次对冲/成交超过 `minInterval`（默认 10ms）；
+4. leg B 行情有效；
+5. 同方向在途对冲单少于 `maxOpenHedgeOrders`（默认 2）。
+
+对冲方向：
+
+```text
+exposure > 0：卖出 leg B
+exposure < 0：买入 leg B
+```
+
+价格：
+
+```text
+卖：bidB - hedgeRepeat * slop * tickSize
+买：askB + hedgeRepeat * slop * tickSize
+```
+
+`hedgeRepeat` 在对冲方向变化或敞口归零时重置。  
+对冲单使用 `LIMIT + OrderDuration.IOC`。最多两个在途对冲单，避免超量对冲。
+
+部分成交：
+
+- leg A 部分成交时，只对冲已成交部分；
+- 不等待 leg A 全部成交才处理；
+- 剩余 leg A 订单继续按报价/仓位规则保留；对冲只处理已成交部分。
+
+### 6.3 风控
+
+| 检查 | 动作 |
+|---|---|
+| bid/ask <= 0、非有限、> `MAX_DOUBLE_VALUE` | 暂停报价；不新增对冲；数据恢复后重新评估 |
+| `validBids == 0` 或 `validAsks == 0` | 深度价无效；暂停报价/对冲 |
+| `abs(current - effective) > tickSize * avgSpreadAway` | `is_valid_mkdata = false`；进入 `EXITING`，`StopReason.SPREAD_AWAY` |
+| 拒绝次数 > `rejectLimit`（默认 200） | 进入 `EXITING`，`StopReason.RISK` |
+| leg B 非流控错误 | 进入 `EXITING`，`StopReason.LEG2_REJECT`，平 leg A |
+| 流控错误 | 记录 `flowControlUntil`；期间不新增对冲；到期恢复 |
+| 收盘前 3 分钟 | 撤 leg A 报价；净仓为 0 则停，否则准备对冲 |
+| 收盘前 1 分钟 | 强制进入 `EXITING`，`StopReason.END_OF_DAY` |
+| 最大回撤 | 只告警，不自动平仓；是否停止由配置决定 |
+
+`RiskPolicy` 只做纯判断，返回 `ALLOW / PAUSE / EXIT / FAIL`。  
+`is_valid_mkdata`、`flowControlUntil`、`hedgeRepeat`、`lastHedgeAt`、拒绝计数属于策略状态，不放进 policy。
+
+权威一致性：
+
+- bid/ask 正数、有限、`MAX_DOUBLE_VALUE` 检查与权威一致；
+- `validBids/validAsks` 与权威深度计算一致；
+- `AVG_SPREAD_AWAY` 置 `is_valid_mkdata=false` 与权威一致；
+- `staleAfter` 不是权威策略层规则，是可靠性增强；
+- timer 收盘检查也不是权威主路径，是防止 leg A 长时间无 tick 的增强。
+
+`is_valid_mkdata` 只表示策略级失效（如 spread 偏离），不能拿来代替 `marketDataValid`。
+
+### 6.4 定时任务
+
+`onTimer` 是可靠性增强，不是权威主路径；承载以下检查，不能只依赖 leg A 行情触发：
+
+| 任务 | 周期/条件 | 动作 |
+|---|---|---|
+| 收盘检查 | 1 秒 | 3 分钟撤报价；1 分钟进入 `EXITING` |
+| 提交超时 | 1 秒 | `SUBMITTING` 超过阈值 -> `FAILED`，等对账 |
+| 撤单超时 | 1 秒 | `CANCEL_PENDING` 超时 -> 重发或 `FAILED` |
+| 对冲超时 | 1 秒 | `HEDGING` 无进展 -> 重试或 `EXITING` |
+| 快照重试 | 停止阶段 | 有限重试；耗尽 -> `FAILED` |
+
+### 6.5 控制事件
+
+`onControl` 至少支持：
+
+```text
+Stop(reason)
+SetExternalOffset(value)
+```
+
+`Stop` 触发 `EXITING`；`SetExternalOffset` 更新 `SpreadState.externalOffset`。  
+其余控制事件按 009/contract 的路由处理。
+
+## 7. 状态机
+
+```java
+enum Phase {
+    BOOTSTRAPPING,
+    QUOTING,
+    HEDGING,
+    HOLDING,
+    EXITING,
+    STOPPED,
+    FAILED
+}
+
+enum StopStage {
+    CANCEL,
+    HEDGE,
+    FLATTEN,
+    SNAPSHOT
+}
+
+enum StopReason {
+    NORMAL,
+    SPREAD_AWAY,
+    RISK,
+    LEG2_REJECT,
+    END_OF_DAY
+}
+```
+
+| 当前 | 进入条件 | 允许动作 | 退出 |
+|---|---|---|---|
+| `BOOTSTRAPPING` | `onStart` 应用 `DailySnapshot` | 只恢复状态，不发单 | 成功 `QUOTING`；失败 `FAILED` |
+| `QUOTING` | 无重大敞口，行情有效 | leg A 报价；处理回报 | leg A 成交 -> `HEDGING`；风控暂停 -> `HOLDING`；停止 -> `EXITING` |
+| `HEDGING` | leg A 有成交/敞口超阈值 | 只发 leg B 对冲/撤单 | 敞口低于阈值 -> `QUOTING` 或 `HOLDING`；风控 -> `EXITING` |
+| `HOLDING` | 已对冲仓位存在，报价被暂停 | 不新增报价；只处理回报/撤单 | 风控解除 -> `QUOTING`；停止 -> `EXITING` |
+| `EXITING` | 停止/收盘/风控 | 按 `StopStage` 撤单、对冲、平仓、快照 | 快照成功 -> `STOPPED`；失败 -> `FAILED` |
+| `STOPPED` | 快照成功 | 无 | — |
+| `FAILED` | 不可恢复错误 | 不发单，等人工 | — |
+
+### 7.1 停止路径
+
+`EXITING` 内部用 `StopStage`，不再为每个子步骤建一个 `Phase`。
+
+| 原因 | 路径 | 说明 |
+|---|---|---|
+| `NORMAL` | `CANCEL -> HEDGE -> SNAPSHOT` | 撤报价；对冲残余方向敞口；保留已对冲的 spread 仓位 |
+| `SPREAD_AWAY` | `CANCEL -> SNAPSHOT` | 权威行为：撤单、保存、停策略；不平仓 |
+| `RISK` | `CANCEL -> FLATTEN -> SNAPSHOT` | 风险增强：撤单后逐腿平仓；需显式配置 |
+| `LEG2_REJECT` | `CANCEL -> FLATTEN -> SNAPSHOT` | 按权威行为只平 leg A；不保留未对冲 leg A |
+| `END_OF_DAY` | `CANCEL -> HEDGE -> SNAPSHOT` | 收盘前先撤单/对冲；1 分钟强制停止 |
+
+规则：
+
+- 进入 `EXITING` 后禁止新报价；
+- `CANCEL` 阶段等两腿所有订单终态，超时 `FAILED`；
+- `HEDGE` 只处理残余方向敞口，不改变已配对 spread 的仓位；对冲单发完后等其终态；
+- `FLATTEN` 只用于风险/leg2 拒绝/强制退出；平仓单发完后等其终态；
+- `SNAPSHOT` 只在订单终态、仓位稳定后执行；
+- 快照失败重试有限次，仍失败 -> `FAILED`，不进入 `STOPPED`；
+- 停止不等撤单确认就写快照，视为错误；
+- `STOPPED` 后收到迟到成交：必须修正 `Fill/Position/PnL`，并记录新的修正快照；不能静默丢弃。
+
+## 8. 执行边界
+
+```java
+interface ExecutionCommandGateway {
+    CommandOutcome submit(OrderIntent intent);
+    CommandOutcome cancel(ClientOrderId id);
+}
+
+sealed interface CommandOutcome {
+    record Sent(ClientOrderId id) implements CommandOutcome {}
+    record NotSent(String reason, boolean retryable) implements CommandOutcome {}
+}
+```
+
+- `submit` 内部完成 `clientOrderId` 分配，并在发送前注册到 `OrderRouter`；
+- 注册失败/发送失败返回 `NotSent`，订单落为 `REJECTED`，原因标记为本地未发送；
+- `Sent` 只表示发送调用成功，不等于 ACK；
+- ACK/成交/拒绝/撤单结果只从 `ExecutionEvent` 进入；
+- `NotSent` 不能当成 ORS 拒绝，也不能重试成重复订单；
+- `cancel` 只对 `ACKED` / `PARTIALLY_FILLED` 发；`SUBMITTING` 等 ACK 或超时。
+
+`OrderRouter` 使用 009 的共享路由：
+
+```text
+clientOrderId -> strategyId
+```
+
+未知 ID：
+
+```text
+不猜归属 -> 记 orphan -> 告警 -> 不入账
+```
+
+`OrderIntent.dependency` 只用于审计关联；`Order` 只保留执行和账本所需字段。
+
+### 8.1 回报事件
+
+```java
+sealed interface ExecutionEvent {
+    UUID eventId();
+    record Ack(ClientOrderId id, UUID eventId, Instant at) implements ExecutionEvent {}
+    record Fill(Fill fill) implements ExecutionEvent {
+        public UUID eventId() { return fill.eventId(); }
+    }
+    record Canceled(ClientOrderId id, UUID eventId, Instant at) implements ExecutionEvent {}
+    record CancelRejected(ClientOrderId id, UUID eventId, long errorCode, String reason, Instant at) implements ExecutionEvent {}
+    record Rejected(ClientOrderId id, UUID eventId, long errorCode, String reason, Instant at) implements ExecutionEvent {}
+    record Expired(ClientOrderId id, UUID eventId, Instant at) implements ExecutionEvent {}
+}
+```
+
+| ORS wire 事件 | 领域事件 |
+|---|---|
+| `NEW_ORDER_CONFIRM` | `Ack` |
+| `TRADE_CONFIRM` | `Fill` |
+| `CANCEL_ORDER_CONFIRM` | `Canceled` |
+| `CANCEL_ORDER_REJECT` | `CancelRejected` |
+| `ORDER_ERROR` / `ORS_REJECT` / `RMS_REJECT` / `BUSINESS_REJECT` / `SIM_REJECT` / `ORDERS_PER_DAY_LIMIT_REJECT` | `Rejected` |
+| `ORDER_EXPIRED` | `Expired` |
+
+`eventId` 是 ORS 在创建事件时生成一次的 UUIDv7；同一事件重发复用同一个 `eventId`。
+
+`NEW_ORDER_FREEZE`、`MODIFY_ORDER_CONFIRM/PENDING/REJECT` 当前不支持，收到即 `FAILED` 并告警。
+
+### 8.2 健康状态
+
+```java
+record StrategyHealth(
+        Phase phase,
+        StopStage stopStage,
+        Instant lastEventAt,
+        String lastError,
+        long duplicateFillCount,
+        long orphanFillCount) {}
+```
+
+`lastEventAt`、`lastError`、两个计数由策略在处理事件时维护；`health()` 不返回无法填充的字段。
+
+## 9. daily_init
+
+`daily_init` 的读模型和写模型是同一个 `DailySnapshot`：
+
+```java
+record DailySnapshot(
+        StrategyId strategyId,
+        LocalDate tradingDay,
+        String legABaseName,
+        String legBBaseName,
+        long legANetQty,
+        long legBNetQty,
+        double avgSpreadPx,
+        double legAAvgPrice,
+        double legBAvgPrice,
+        Carry carry) {}
+
+interface DailyInitProvider {
+    DailySnapshot load(StrategyId id, LocalDate tradingDay);
+}
+
+interface StateSnapshotStore {
+    SnapshotResult persist(DailySnapshot snapshot);
+}
+
+sealed interface SnapshotResult {
+    record Written() implements SnapshotResult {}
+    record Failed(String detail, boolean dbUpdated) implements SnapshotResult {}
+}
+```
+
+### 9.1 读取
+
+`DailyInitProvider.load(strategyId, tradingDay)` 在 session READY 之前调用；`onStart` 只应用，不重新读文件。
+
+缺失、解析失败、合约不匹配、数值非法 -> 启动失败，不进入 `QUOTING`。
+
+恢复：
+
+```text
+leg A/B 净仓
+leg A/B 开仓均价
+spread EWMA 种子
+carry PnL
+策略峰值 PnL
+```
+
+不恢复：
+
+```text
+订单
+撤单状态
+Phase
+clientOrderId
+OrderRouter 绑定
+```
+
+启动前必须确认 ORS 侧该策略无在途单；有则在途单人工处理，不猜测归属。
+
+### 9.2 旧格式
+
+`daily_init` 的 header 固定为：
+
+```text
+StrategyID 2day avgPx m_origbaseName1 m_origbaseName2 ytd1 ytd2 [px1 px2 max_pnl pnl]
+```
+
+写入约定：
+
+```text
+StrategyID   = strategyId
+2day         = 0
+avgPx        = SpreadState.ewma
+baseName1/2  = InstrumentSpec.legacyBaseName
+ytd1         = legA.netQty
+ytd2         = legB.netQty
+px1/px2      = legA/legB.avgPrice
+max_pnl      = Carry.peakPnl
+pnl          = Carry.pnl + legA.realizedNet + legB.realizedNet
+```
+
+说明：
+
+- `2day` 固定写 0，净仓全部写 `ytd1`；这是对旧字段语义的明确取舍。
+- `pnl` 不含未实现；`realizedNet = realized - fees`，手续费不能漏。
+- 下一日未实现由恢复后的均价和盘口重算。
+- `max_pnl` 是策略级峰值，不是单腿峰值。
+- 旧格式没有交易日字段；部署必须保证文件属于目标交易日。运行时检查文件时间/部署元数据，无法确认则 fail closed。
+- 新系统需要 `px1/px2/max_pnl/pnl`，因此写完整 header；上线前必须验证 `tbadmin_agent` 解析器接受这些列。
+
+### 9.3 快照写入
+
+`StateSnapshotStore.persist(DailySnapshot)` 是下一交易日状态交接，不是审计日志，不能被 `FactOutbox` 替代。
+
+`FactOutbox` 只承载可丢的审计事实；发送失败不回滚交易状态，但必须计数并告警。
+
+```text
+1. 校验 snapshot
+2. 更新 tbhft_strategy.posdetail，检查 affected rows = 1
+3. 写 daily_init 临时文件，fsync
+4. 原子替换 data/daily_init.<strategyId>
+5. 返回 Written
+```
+
+失败：
+
+```text
+DB 更新失败：
+  不写文件，返回 Failed(dbUpdated=false)
+
+DB 成功、文件失败：
+  返回 Failed(dbUpdated=true)
+  DB 是权威；tbadmin_agent 可从 posdetail 再生成文件
+  策略进入 FAILED，等重试/人工
+```
+
+`tbadmin_agent` 的契约：
+
+- 它在下一次部署/改参时从 `posdetail` 写 `data/daily_init`，不是每次启动自动重写；
+- 字段顺序和 header 不能改；
+- 新系统不能把它当纯可视化读者；
+- 本地文件和 `posdetail` 必须能互相恢复。
+
+## 10. 与 009 的关系
+
+009 已同步为“策略自持账本”，不再存在第二份账本。
+
+010 继续使用 009/contract 的共享语言：
+
+- `OrderIntent`
+- `MarketDataEvent`
+- `ExecutionEvent`
+- `OrderRouter`
+- `ExecutionCommandGateway`
+
+`TradeBotApp` 只负责组合根、事件循环、共享端口和路由。
+
+## 11. 与 tb_origin 的对应
+
+| tb_origin | 本设计 |
+|---|---|
+| `PairwiseArbStrategy` | `PairArbStrategy` |
+| `m_firstStrat` / `m_secondStrat` | `legA` / `legB` |
+| `m_ordMap` / `m_totalOrderMap` | `OrderBook`（只保留一个 Map） |
+| `OrderStats` | `Order` + 单一 `OrderState` |
+| `m_netpos` / `m_netPNL` | `Position` / `PnlBook` |
+| `m_pnl` / `m_maxPNL` | `Carry.pnl` / `Carry.peakPnl` |
+| `daily_init.<id>` | `DailyInitProvider` |
+| `SaveMatrix2` 写文件/写 PG | `StateSnapshotStore.persist(DailySnapshot)` |
+| `m_orderIDStrategyMap` | 009 `OrderRouter` |
+| `m_simConfig` / 全局指针 | 构造注入的 `PairArbConfig` |
+| `m_wating_stop` / `m_Active` / `m_onFlat` | `Phase` + `StopStage` + 显式守卫 |
+| `ShouldHedge` / `Hedge` / `Exposure` / `Flat` | `HedgePolicy` + exposure 公式 + 停止路径 |
+
+实现采用组合和构造注入；配置、账本和状态都由 `PairArbStrategy` 持有，不依赖全局单例或构造时读文件。
+
+## 12. 验收和测试
+
+至少覆盖：
+
+1. 重复成交（同 eventId）只入账一次。
+2. 成交量超过订单量时拒绝并 `FAILED`。
+3. 成交先于 ACK 时隐式 ACK，不丢成交。
+4. 撤单拒绝回到 `ACKED`/`PARTIALLY_FILLED`，不是终态。
+5. 撤单期间部分成交保持 `CANCEL_PENDING`，全成才 `FILLED`。
+6. 空仓开仓、同向加仓、反向减仓、反手开仓的仓位/PnL 公式。
+7. 多头/空头未实现 PnL 的 bid/ask 标记。
+8. `SpreadState.current/ewma` 只在 leg A tick 更新；leg B tick 不更新；外部偏移生效。
+9. `depthBidPrice/depthAskPrice`：达到 `fixSize` 时取对应档价；深度不足时用最后一档 ± `fadeTicks`；`validBids/validAsks == 0` 时无效。
+10. 库存偏斜：净多、净空、净仓为 0 三组 place/remove 公式。
+11. 3 档报价：level 0/1/2 分别报价；同价不重复；到方向上限撤同向全部 quote；`supportingOrders` 用 `>`。
+12. 报价撤单：bid `price - depthBidPrice > effective - bidRemove`；ask `price - depthAskPrice < effective + askRemove`。
+13. `SPREAD_AWAY` 只 `CANCEL -> SNAPSHOT`，不平仓。
+14. leg A 成交 -> leg B 对冲 -> 敞口归零 -> 回到 `QUOTING`。
+15. leg B 非流控拒绝 -> 平 leg A -> 快照。
+16. 正常停止保留已对冲 spread，风险停止平仓。
+17. 停止时所有订单终态后才写快照；快照失败进入 `FAILED`。
+18. `daily_init` 写出后能读回同样的净仓、均价、EWMA、carry、峰值。
+19. DB 更新成功、本地文件失败时 `dbUpdated=true`，不误报 `Written`。
+20. 未知 `clientOrderId` 成交进入 orphan，不更新仓位。
+
+## 13. 范围边界
+
+本设计覆盖单配对：leg A 被动报价，leg B 主动对冲。
+
+- 订单数量小，`OrderBook` 只保留一个 `Map`；终态订单当日保留，保证迟到成交可幂等。
+- 行情使用 SDK 的 20 档盘口；leg A 按 `maxQuoteLevel=3` 逐档报价，leg B 深度价用 `FIX_SIZE`/`FADE_TICKS`；队列位置 `quantAhead` 的完整复刻不在本设计。
+- 多配对、跨品种对冲比率、动态配对不在本设计。
+- 崩溃恢复不在本设计；盘中崩溃按人工对账处理。
+- 009 的共享 SPI 修订在后续文档进行，010 只定义 PairArb 的领域模型。
+
+## 14. 实现前必须验证
+
+1. `tbadmin_agent` 是否接受完整 header（含 `px1/px2/max_pnl/pnl`），以及字段顺序是否固定。
+2. ORS 是否能在事件创建时生成 UUID，并在重发时复用同一个 `eventId`；否则成交幂等不成立。
+3. `daily_init` 没有交易日字段，部署链路如何保证文件属于当天。
+4. `FROZEN` / `MODIFY_*` 当前 ORS 是否真的不发；若会发，必须补状态或明确 fail closed。
+5. ORS 重发时是否真正复用同一个 `eventId`；contract/SDK 已定义该字段。

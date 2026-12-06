@@ -1140,7 +1140,7 @@ domain/
     OrderType
     MarketTick
     OrderBook
-    ExecutionReport
+    ExecutionEvent
     OrderIntent
   state/
     PairState
@@ -1261,7 +1261,7 @@ record StrategyDecision(
 ```java
 public interface PairwiseStrategy {
     StrategyDecision onMarketData(MarketTick tick, PairState state);
-    StrategyDecision onExecutionReport(ExecutionReport report, PairState state);
+    StrategyDecision onExecutionEvent(ExecutionEvent event, PairState state);
     StrategyDecision onControl(ControlEvent event, PairState state);
 }
 ```
