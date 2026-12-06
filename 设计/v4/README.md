@@ -1,6 +1,7 @@
 # v4 设计
 
-- 状态：DRAFT（2026-11-26）
+- 状态：DRAFT（2026-12-06）
+- TradeBot 设计族（DRAFT，待评审）：`007` → `008` → `009` → `010`；`ref/003`/`004` 为调研，不改设计结论
 - 当前架构：`001-v4-architecture.md`
 - Contract v4 方案：`002-contract-v4.md`
 - ORS v4 实施方案：`003-ors-v4.md`
@@ -14,6 +15,8 @@
 - ORS 实施计划：`plans/2026-11-26-ors-implementation.md`
 - ORS 基线比较：`ref/001-ors-baseline-comparison.md`
 - Pairwise 业务表与 tb 映射：`ref/002-pairwise-business-tb-mapping.md`
+- TradeBot 可视化/控制面调研：`ref/003-tradebot-visualization-control-plane.md`
+- PairArb / 配对交易外部代码架构调研：`ref/004-pairarb-industry-architecture-research.md`
 - Deploy 当前设计：`deploy/version-matrix.md`
 - 日志当前设计：`logging/`
 - SimVenue 当前设计：`simvenue/`
@@ -36,5 +39,5 @@ SDK 只做 Aeron、消息关联和 orderID
 L2 取消
 TradeBot 只保留策略级订单/成交/仓位/PnL/风险，不读取 CTP 账户/持仓
 TradeBot 的 ACCOUNT 只是执行标签，不是 CTP 账户
-LocalAgent 数据获取待确认
+LocalAgent 数据获取另行设计
 ```
