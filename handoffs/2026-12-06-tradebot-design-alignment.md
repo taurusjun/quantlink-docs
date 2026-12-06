@@ -29,9 +29,14 @@ Plan:
 
 ```text
 quantlink-docs/
+  设计/v4/001-v4-architecture.md
   设计/v4/002-contract-v4.md
+  设计/v4/003-ors-v4.md
+  设计/v4/004-ors-sdk.md
   设计/v4/007-tradebot-design-basis.md
+  设计/v4/008-pairwise-arb-strategy-research.md
   设计/v4/010-pairarb-strategy-java-design.md
+  设计/v4/ref/003-tradebot-visualization-control-plane.md
   设计/v4/ref/004-pairarb-industry-architecture-research.md
   设计/v4/README.md
   STATUS.md
@@ -54,6 +59,10 @@ quantlink-fasttrade/
 - `002-contract-v4.md` §12/§13 改为已决：`strategyId` 是 `OrsRequest` 字段，request-only，`OrsResponse` 不回填。
 - `010` §6.1 去掉 `CROSS/MATCH` 旧术语，明确 leg A 只有 `QUOTE_LEG_A`/`FLAT`。
 - `ref/004` 全文 `LegBook` → `LegLedger`；`ExecutionPort` → `ExecutionCommandGateway`；对比表 `PairSpreadModel` → `SpreadState + QuotePolicy/HedgePolicy`。
+- `001` §2/§3/§6.3/§7 不再写「TradeBot 保持 tb_origin 不变」，改为「对外边界不变 + 内部模型由 009/010 重设计」；L3 分层图替换 `StrategyRuntime`。
+- `003`/`004` 的 `OrderIDStrategyMap` 统一为 `clientOrderId -> strategyId` 路由。
+- `008` §9.2/§9.3/§10 的研究草案对齐 010：删除 `StrategyDecision`/`StrategyRuntime`/`PairState`/`OrderRepository`/`ExposureCalculator`/`PnlCalculator`，`PairwiseStrategy` → `PairArbStrategy`，接口改为 `void` 回调。
+- `ref/003` 的三个平面与控制链路图替换 `StrategyRuntime`/`OrderManager`/`PositionBook` 为 `Strategy`/`OrderRouter`。
 - DECISIONS 新增 3 条（策略自持账本、`eventId` 幂等、`strategyId` 归属）。
 
 ## 测试证据
