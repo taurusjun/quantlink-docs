@@ -1,6 +1,6 @@
 # 文档地图
 
-最后更新：2026-11-30
+最后更新：2026-12-06
 
 ## 入口
 
@@ -21,7 +21,7 @@
 | `quantlink-ors-sdk` | ORS SDK | repo README | 无 |
 | `quantlink-ors` | L0 ORS/CTP | `docs/v3/` | 无 |
 | `quantlink-simvenue` | 模拟交易所 | `docs/independence-plan.md` | 无 |
-| `quantlink-fasttrade` | Access + TradeBot（TradeBot 待设计） | `docs/v3/` | 无 |
+| `quantlink-fasttrade` | Access + TradeBot（TradeBot 设计已出，未实现） | `docs/v3/`、`docs/v4/` | 无 |
 | `quantlink-data` | master data | `docs/status.md`、`docs/index.md` | 无 |
 | `quantlink-deploy` | 统一构建/部署 | `docs/version-matrix.md` | 无 |
 | `quantlink-docs` | 设计索引 | `设计/v4/` | 无 |

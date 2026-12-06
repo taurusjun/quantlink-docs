@@ -1,0 +1,90 @@
+# 2026-12-06 TradeBot 设计对齐
+
+## 任务
+
+通读 v4 TradeBot 设计（`007`–`010`、`ref/003`、`ref/004`），修正设计漂移：账本归属、成交幂等键、`strategyId` 归属、命名不一致，并同步 STATUS/DECISIONS/INDEX/handoff。
+
+## 分支 / 提交
+
+```text
+quantlink-docs: main
+quantlink-fasttrade: main
+```
+
+## 文档
+
+```text
+Spec:
+  设计/v4/009-tradebot-strategy-architecture.md
+  设计/v4/010-pairarb-strategy-java-design.md
+Plan:
+  quantlink-fasttrade/docs/v4/2026-12-02-fasttrade-pairarb-skeleton-design.md
+设计:
+  设计/v4/007-tradebot-design-basis.md
+  设计/v4/002-contract-v4.md
+  设计/v4/ref/004-pairarb-industry-architecture-research.md
+```
+
+## 写作用域
+
+```text
+quantlink-docs/
+  设计/v4/002-contract-v4.md
+  设计/v4/007-tradebot-design-basis.md
+  设计/v4/010-pairarb-strategy-java-design.md
+  设计/v4/ref/004-pairarb-industry-architecture-research.md
+  设计/v4/README.md
+  STATUS.md
+  INDEX.md
+  DECISIONS.md
+  handoffs/2026-12-06-tradebot-design-alignment.md
+quantlink-fasttrade/
+  docs/v4/2026-12-02-fasttrade-pairarb-skeleton-design.md   # 整体重写
+```
+
+## 已完成
+
+- 骨架设计按 009/010 重写：删除 `StrategyRuntime` 持有账本与 `StrategyDecision`；策略自持订单/成交/仓位/PnL；`TradeBotApp` 只做组合根与事件循环；新增状态所有权表、§0 修正说明。
+- 成交幂等键由事件序号改为 `eventId`（UUIDv7，ORS 生成、重发复用）。
+- 下单时限字段 `TimeInForce` → `OrderDuration`；用途枚举 `QUOTE_LEG1/HEDGE_LEG2` → `QUOTE_LEG_A/HEDGE_LEG_B`，补 `FLAT`。
+- `StateSnapshotStore`（同步、不可丢）与 `FactOutbox`（异步、可丢）拆成两条通道，明确不可互相替代。
+- 骨架 §1 改为描述真实代码现状（只有 `access-sdk` 三个类，TradeBot 无代码），不再引用已删除的 `TradeBotMain`/`OrderManager`。
+- 骨架删除对已删除文档 `009-tradebot-strategy-runtime-design.md` 的引用。
+- `007` §3.3 由“已知契约冲突”改为“已决”；§5/§6/§8.1 同步（`StateSnapshotStore` 交接、`clientOrderId -> strategyId` 路由、`strategyId` 归属）。
+- `002-contract-v4.md` §12/§13 改为已决：`strategyId` 是 `OrsRequest` 字段，request-only，`OrsResponse` 不回填。
+- `010` §6.1 去掉 `CROSS/MATCH` 旧术语，明确 leg A 只有 `QUOTE_LEG_A`/`FLAT`。
+- `ref/004` 全文 `LegBook` → `LegLedger`；`ExecutionPort` → `ExecutionCommandGateway`；对比表 `PairSpreadModel` → `SpreadState + QuotePolicy/HedgePolicy`。
+- DECISIONS 新增 3 条（策略自持账本、`eventId` 幂等、`strategyId` 归属）。
+
+## 测试证据
+
+```text
+命令: grep -rn "StrategyRuntime|StrategyDecision|LegBook|TimeInForce|CROSS/MATCH" 设计/v4 quantlink-fasttrade/docs/v4
+结果: 仅剩 DECISIONS 的“不采用”条目与 010 的“不保留 CROSS/MATCH 类型”说明
+
+命令: git status --short（两个 repo）
+结果: 仅本 session 修改的文件
+
+命令: 无代码改动
+结果: 未跑构建/测试
+```
+
+## 未决问题
+
+- `009`/`010`/骨架设计仍是 DRAFT，评审通过才算定稿。
+- `010` §14 三个实现前验证项未闭环：`tbadmin_agent` header、`daily_init` 交易日归属、`FROZEN`/`MODIFY_*` 是否真不发。
+- `ref/003` 的控制面/读模型与 `StateSnapshotStore` 的 DB 归属（谁写 `tbhft_strategy.posdetail`）尚未在部署层面对齐。
+- 骨架设计 §12 依赖 ORS 重发复用 `eventId`，目前只是代码阅读结论，缺契约测试。
+
+## 下一步
+
+1. 评审 `009`/`010`/骨架设计，重点账本归属、`eventId` 幂等、`daily_init` 交接。
+2. 闭环 `010` §14 三个验证项。
+3. 评审通过后按骨架设计实现：`ExecutionCommandGateway` → `Strategy` SPI → PairArb 账本 → 多策略隔离。
+4. 补 `eventId` 重发的契约测试。
+
+## 阻塞
+
+- 原因：设计评审未完成。
+- 解除条件：`009`/`010`/骨架设计批准。
+- 需要谁：设计负责人 + ORS/TradeBot 实现方。

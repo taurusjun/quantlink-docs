@@ -189,3 +189,51 @@
 影响：新 ORS/TradeBot 消费方必须读取新路径；下次 deploy 不再覆盖已有生产配置。
 
 链接：`quantlink-data/config/product-master.ini.example`、`quantlink-data/deploy/README.md`
+
+---
+
+## 2026-12-06 — TradeBot 策略自持账本（单一状态边界）
+
+状态：accepted
+
+背景：v4 早期设计把订单/成交/仓位/PnL 放在 `StrategyRuntime`，策略只返回 `StrategyDecision`；这样同一笔成交要跨策略与运行时两个写者，停机和迟到回报时无法保证一次更新完。`009`/`010` 评审后改为策略自持。
+
+决定：策略实例是订单、成交、仓位、PnL 的唯一写者，在自己的事件回调内一次更新完；`TradeBotApp` 只做组合根、事件循环、共享端口和路由，不持有账本；`OrderRouter` 只维护 `clientOrderId -> strategyId`；`LegLedger` 是策略内部组件，不是第二个事务边界。
+
+替代方案：`StrategyRuntime` 持有账本、策略返回决策（v4 早期版本）。不采用。
+
+影响：`quantlink-fasttrade/docs/v4/2026-12-02-fasttrade-pairarb-skeleton-design.md` 已按此重写（去掉 `StrategyRuntime`/`StrategyDecision`）；`007` §8.5 的 `N 个 StrategyRuntime` 表述同步修正。策略回调必须同步完成，不做阻塞 I/O（停止快照除外）。
+
+链接：`设计/v4/009-tradebot-strategy-architecture.md` §3/§4、`设计/v4/010-pairarb-strategy-java-design.md` §3、`quantlink-fasttrade/docs/v4/2026-12-02-fasttrade-pairarb-skeleton-design.md`
+
+---
+
+## 2026-12-06 — 成交幂等键使用 eventId（UUIDv7）
+
+状态：accepted
+
+背景：CTP `OrsResponse` 没有可靠 `tradeId`，早期方案用 SDK/Aeron 事件序号做幂等键；事件序号在重连、重放、多实例下不稳定，且不能标识“同一事件的重发”。
+
+决定：`OrsResponse.eventId` 是 ORS 在创建执行事件时生成一次的 UUIDv7，重发必须复用同一个值；策略用 `FillKey = eventId` 做成交幂等，`clientOrderId` 只标识订单，不能作为成交级幂等键。未命中订单的成交记 orphan，不猜归属。
+
+替代方案：事件序号、`clientOrderId + 累计量`、交易所 `tradeId`。均不采用。
+
+影响：contract（`eb16d02`）、ORS（`a39d051`，`ensureEventId()` 仅空时生成）、SDK（`a36312b`）已落地；若 ORS 将来改成每次重发重新生成 UUIDv7，幂等失效，必须先补契约测试。
+
+链接：`设计/v4/010-pairarb-strategy-java-design.md` §5.4、`quantlink-venue-contract/docs/contract-fields.md`、`设计/v4/009-tradebot-strategy-architecture.md` §9
+
+---
+
+## 2026-12-06 — strategyId 是 OrsRequest 字段，request-only
+
+状态：accepted
+
+背景：`002-contract-v4.md` 曾写“`StrategyID` 不在公司 `RequestMsg` 中”，`007` §3.3 把它列为 TradeBot 设计前必须决策的契约冲突；实际 SBE schema 与 `contract-fields.md` 从 2026-11-27 起已有 `strategyId`。
+
+决定：`strategyId int32` 是 `OrsRequest` 的 contract 字段，随请求上行，仅用于归属和日志；ORS 不用它做路由或风控，`OrsResponse` 不回填；TradeBot 的订单归属只靠 `clientOrderId -> strategyId` 路由表。
+
+替代方案：走 Aeron envelope、完全不进 v4、由 ORS 回填。均不采用。
+
+影响：`002-contract-v4.md` §12/§13、`007` §3.3/§8.1 已改为已决；`OrsResponse` 不含策略字段，`OrderRouter` 因此是必需品而不是优化。
+
+链接：`quantlink-venue-contract/docs/contract-fields.md`、`设计/v4/002-contract-v4.md`、`设计/v4/009-tradebot-strategy-architecture.md` §3.4

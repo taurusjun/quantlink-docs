@@ -1,16 +1,18 @@
 # 当前状态
 
-最后更新：2026-11-30
+最后更新：2026-12-06
 
 ## 当前目标
 
-190 unified deploy 已完成 build / install / data gate；剩余 FastTrade E2E 等 TradeBot 设计。
+190 unified deploy 已完成 build / install / data gate。TradeBot 设计已产出（`007`–`010` + `ref/003`/`004`），当前卡在设计评审，评审通过后进入实现。
 
 ## 已完成
 
 - `quantlink-new` 只保留当前系统；`quantlink-fin`、`quantlink-trading`、`146` 已移入 `quantlink-legacy`。
 - `quantlink-trading` 的架构档案并入 `docs/trading-architecture/`。
 - `quantlink-docs` 只保留 `设计/v1..v4`；调查文档已归入项目/legacy。
+- `quantlink-docs/设计/v4/` 新增 TradeBot 设计族：`007` 设计依据、`008` PairArb 权威行为研究、`009` 策略架构、`010` PairArb Java 设计；`ref/003` 控制面调研、`ref/004` 外部架构调研。
+- contract / ORS / SDK 三仓落地 UUIDv7 `eventId`：`OrsResponse.eventId`（`eb16d02`）、ORS `ensureEventId()` 仅空时生成（`a39d051`）、SDK 暴露 `validBids/validAsks` 与 `eventId`（`a36312b`）。
 - `quantlink-data` 纳入 `quantlink-deploy`：wheelhouse、venv、systemd units/timers、SQL migrations、`/opt/quantlink/data`。
 - 190 release：`contract-1.0.0_simvenue-0.2.5_fasttrade-0.2.0_ors-v4_aeron-1.54.0_20261130T141145Z`。
 - 190 install rc=0；Aeron / SimVenue active。
@@ -26,12 +28,15 @@
 ## V4 范围
 
 - `quantlink-fasttrade` 负责 Access + TradeBot。
-- 当前实现只有 `access-sdk`；TradeBot 尚未设计/实现。
-- 不恢复 `4c25b17` 删除的 Java `fasttrade-tradebot` MVP；FastTrade E2E 等 TradeBot 设计后再做。
+- 当前实现只有 `access-sdk`（`AccessClient`/`AccessConfig`/`AccessListener`）；TradeBot 代码为 0。
+- TradeBot 设计已产出：`009`（策略自持账本、路由、SPI）、`010`（PairArb 领域模型）、`fasttrade/docs/v4/2026-12-02-fasttrade-pairarb-skeleton-design.md`（已按 009/010 重写）；均为 DRAFT，待评审。
+- 不恢复 `4c25b17` 删除的 Java `fasttrade-tradebot` MVP；FastTrade E2E 等 TradeBot 实现后再做。
 
 ## 阻塞
 
-- FastTrade E2E：TradeBot 尚未设计/实现；release 只有 `access-sdk`。
+- TradeBot 设计评审：`009`/`010`/骨架设计均 DRAFT；评审前不进入实现。
+- TradeBot 实现前 3 个未验证项（`010` §14）：`tbadmin_agent` 是否接受含 `px1/px2/max_pnl/pnl` 的完整 header；`daily_init` 无交易日字段如何保证属当天；ORS 是否真的不发 `FROZEN`/`MODIFY_*`。
+- FastTrade E2E：TradeBot 未实现；release 只有 `access-sdk`。
 - CTP VenueSession 4100/4110 实盘验证：等交易时段。
 - 24h soak 最终 PASS：需要新的完整交易日窗口。
 - SimShengli 平仓账本归属：等开盘后复测。
@@ -41,22 +46,24 @@
 
 | repo | 当前状态 | 当前文档 |
 |---|---|---|
-| `quantlink-venue-contract` | 1.0.0 | `docs/plan.md` |
+| `quantlink-venue-contract` | 1.0.0（含 UUIDv7 `eventId`） | `docs/plan.md`、`docs/contract-fields.md` |
 | `quantlink-java-logging` | 1.0.0 | repo README |
 | `quantlink-ors-sdk` | 4.0.0 | repo README |
 | `quantlink-ors` | v4 | `docs/v3/` |
 | `quantlink-simvenue` | 0.2.5 | `docs/independence-plan.md` |
-| `quantlink-fasttrade` | 0.2.0 | `docs/v3/` |
+| `quantlink-fasttrade` | 0.2.0 | `docs/v3/`、`docs/v4/`（TradeBot 设计） |
 | `quantlink-data` | 0.1.0 | `docs/status.md` |
 | `quantlink-deploy` | data integrated | `docs/version-matrix.md` |
 | `quantlink-docs` | v4 current | `设计/v4/` |
 
 ## 下一步
 
-1. FastTrade TradeBot 设计/实现后再做 E2E。
-2. 如需要，再按子目录索引 `146/2/usr`、`opt`、`includeBak`；主代码已覆盖。
-3. CTP VenueSession / 24h soak / SimShengli 等窗口。
-4. 更新版本矩阵和 handoff。
+1. 评审 `009`/`010`/骨架设计；重点：账本归属（策略自持）、`eventId` 幂等、`daily_init` 交接。
+2. 评审通过后按骨架设计 §16 顺序实现 TradeBot（`ExecutionCommandGateway` → `Strategy` SPI → PairArb 账本 → 多策略隔离）。
+3. 实现前先闭环 `010` §14 的 3 个未验证项。
+4. FastTrade E2E 在 TradeBot 实现后再做。
+5. 如需要，再按子目录索引 `146/2/usr`、`opt`、`includeBak`；主代码已覆盖。
+6. CTP VenueSession / 24h soak / SimShengli 等窗口；更新版本矩阵和 handoff。
 
 ## 最后验证
 
@@ -64,6 +71,10 @@
 local: 9 个 current repo clean
 local: versions/1.0.0.env 7 个 ref 匹配 HEAD
 local: deploy.sh / gen_contract_cpp.sh bash -n OK
+local: fasttrade 只有 access-sdk（3 个 main 类），无 TradeBot 代码
+local: contract OrsResponse.eventId UUIDv7（eb16d02）
+local: ors ensureEventId() 仅空时生成（a39d051）
+local: sdk 暴露 validBids/validAsks + eventId（a36312b）
 190:   build OK
 190:   install rc=0
 190:   quantlink-aeron active
