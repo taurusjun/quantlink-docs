@@ -1,7 +1,7 @@
 # v4 设计
 
 - 状态：DRAFT（2026-12-06）
-- TradeBot 设计族：`009`/`010` 定稿（2026-12-06 评审通过）、骨架设计已批准；`007` 依据、`008` 研究、`ref/003`/`004` 调研不改设计结论
+- TradeBot 设计族：`009`/`010` 定稿（2026-12-06），2026-12-07 独立评审发现 7 项阻断，按 `plans/2026-12-07-tradebot-revision.md` 修订中；`007` 依据、`008` 研究、`ref/003`/`004` 调研不改设计结论
 - 当前架构：`001-v4-architecture.md`
 - Contract v4 方案：`002-contract-v4.md`
 - ORS v4 实施方案：`003-ors-v4.md`
@@ -13,6 +13,7 @@
 - TradeBot 策略架构：`009-tradebot-strategy-architecture.md`
 - PairArbStrategy Java 设计：`010-pairarb-strategy-java-design.md`
 - ORS 实施计划：`plans/2026-11-26-ors-implementation.md`
+- TradeBot 修订计划：`plans/2026-12-07-tradebot-revision.md`
 - ORS 基线比较：`ref/001-ors-baseline-comparison.md`
 - Pairwise 业务表与 tb 映射：`ref/002-pairwise-business-tb-mapping.md`
 - TradeBot 可视化/控制面调研：`ref/003-tradebot-visualization-control-plane.md`

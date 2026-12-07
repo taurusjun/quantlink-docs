@@ -13,6 +13,7 @@
 - `quantlink-docs` 只保留 `设计/v1..v4`；调查文档已归入项目/legacy。
 - `quantlink-docs/设计/v4/` 新增 TradeBot 设计族：`007` 设计依据、`008` PairArb 权威行为研究、`009` 策略架构、`010` PairArb Java 设计；`ref/003` 控制面调研、`ref/004` 外部架构调研。
 - contract / ORS / SDK 三仓落地 UUIDv7 `eventId`：`OrsResponse.eventId`（`eb16d02`）、ORS `ensureEventId()` 仅空时生成（`a39d051`）、SDK 暴露 `validBids/validAsks` 与 `eventId`（`a36312b`）。
+- TradeBot 设计评审（2026-12-07，基准 `tb_origin`）完成：7 项阻断；`daily_init` 交接、`2day`、开平语义、费率四项已定并落到 `010`/`009`/骨架，其余见 revision plan。
 - `eventId` 生成一次/重发复用的契约测试补齐：ORS `src/infra/EventId.{h,cpp}` + `tests/unit/EventIdTest.cpp`（`ctp_event_id`），contract `OrsContractTest` 增加重发重编码、空值、超长三例；190 通过（ORS 20/20、contract 9/9）。
 - `quantlink-data` 纳入 `quantlink-deploy`：wheelhouse、venv、systemd units/timers、SQL migrations、`/opt/quantlink/data`。
 - 190 release：`contract-1.0.0_simvenue-0.2.5_fasttrade-0.2.0_ors-v4_aeron-1.54.0_20261130T141145Z`。
@@ -36,7 +37,7 @@
 
 ## 阻塞
 
-- TradeBot 实现前 3 个未验证项（`010` §14）：`tbadmin_agent` 是否接受含 `px1/px2/max_pnl/pnl` 的完整 header；`daily_init` 无交易日字段如何保证属当天；ORS 是否真的不发 `FROZEN`/`MODIFY_*`。（`eventId` 两项已实现并有测试）
+- TradeBot 实现前 2 个未验证项（`010` §14）：`tbadmin_agent` 是否接受含 `px1/px2/max_pnl/pnl` 的完整 header；ORS 是否真的不发 `FROZEN`/`MODIFY_*`。（`eventId` 两项已实现并有测试；`daily_init` 交易日归属已由 sidecar meta 解决）
 - FastTrade E2E：TradeBot 未实现；release 只有 `access-sdk`。
 - CTP VenueSession 4100/4110 实盘验证：等交易时段。
 - 24h soak 最终 PASS：需要新的完整交易日窗口。
@@ -59,9 +60,9 @@
 
 ## 下一步
 
-1. 按骨架设计 §16 顺序实现 TradeBot（`ExecutionCommandGateway` → `Strategy` SPI → PairArb 账本 → 多策略隔离）。
-2. 实现前先闭环 `010` §14 的 3 个未验证项（`tbadmin_agent` header、`daily_init` 交易日、`FROZEN`/`MODIFY_*`）。
-3. 定 `StateSnapshotStore` 的写入边界（策略直连 DB 还是经 Local Agent），`010` §9.3 待按结论修订。
+1. 按 `设计/v4/plans/2026-12-07-tradebot-revision.md` 执行：先 R1–R5（对冲模型与停止路径，纯文档），再 P1–P6（SDK/ORS 平台能力）。
+2. 实现前闭环 `010` §14 剩余 2 个未验证项（`tbadmin_agent` header、`FROZEN`/`MODIFY_*`）。
+3. 按骨架设计 §16 顺序实现 TradeBot（`ExecutionCommandGateway` → `Strategy` SPI → PairArb 账本 → 多策略隔离）。
 4. FastTrade E2E 在 TradeBot 实现后再做。
 5. 如需要，再按子目录索引 `146/2/usr`、`opt`、`includeBak`；主代码已覆盖。
 6. CTP VenueSession / 24h soak / SimShengli 等窗口；更新版本矩阵和 handoff。

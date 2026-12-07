@@ -1,6 +1,6 @@
 # 010 PairArbStrategy Java 设计
 
-- 状态：定稿（2026-12-06 评审通过）
+- 状态：定稿（2026-12-06 评审通过）；2026-12-07 独立评审发现 7 项阻断，按 `plans/2026-12-07-tradebot-revision.md` 修订中
 - 日期：2026-12-05
 - 范围：PairArb 的领域状态、两腿账本、订单状态机、停止流程、`daily_init` 交接
 - 依据：`001`、`007`、`008`、`009`，以及 `tb_origin` 的 `PairwiseArbStrategy` / `ExecutionStrategy`
@@ -130,6 +130,15 @@ record PairArbConfig(
         HedgeParams hedge,
         RiskParams risk,
         SessionParams session) {}
+```
+
+```java
+record FeeSchedule(
+        double buyValueRate,
+        double sellValueRate,
+        double buyPerContract,
+        double sellPerContract,
+        boolean perYield) {}
 ```
 
 `PairArbConfig` 是 `InstrumentSpec` 的唯一所有者；`Leg` 共享同一个不可变实例，不复制字段。
@@ -312,7 +321,13 @@ quantBehind
 createdAt / updatedAt / terminalAt
 ```
 
-`Order` 只保留执行和账本字段。`offset` 映射 contract 的 `PositionDirection`：`QUOTE_LEG_A/HEDGE_LEG_B` 用 OPEN，`FLAT` 用 CLOSE。`OrderIntent.dependency` 只作为审计标签，执行层不据此建等待器。
+`Order` 只保留执行和账本字段。`OrderIntent.dependency` 只作为审计标签，执行层不据此建等待器。
+
+`offset` / `PositionDirection` 只作**审计意图**，不是控制位：公司 ORS 用自己维护的合约持仓（`SetCombOffsetFlag`，`orsChina src/ORSServer.cpp:488-540`）推导 Open / Close / CloseToday，请求里的 direction 不参与决策（`tb_origin` 的 C++ 侧也从不设置 `PosDirection`）。因此：
+
+- `QUOTE_LEG_A` / `HEDGE_LEG_B` / `FLAT` 与 `PositionDirection` 的对应关系仅用于归属与审计，不能假设"发 CLOSE 就是平仓"；
+- `FLAT` 的语义是"请求把策略账本净仓打到 0"，发单前校验 `netQty != 0` 且 `qty == |netQty|`，回报后校验 `netQty == 0`，否则 `FAILED` + 告警；
+- 上期所的平今/平昨由 ORS 决定，策略不复刻。
 
 终态：
 
@@ -434,11 +449,19 @@ q' = q + tradeSign * closed
 净仓为 0 时 `avgPrice = 0`。  
 开仓也计费。
 
-费用：
+费用（与权威 `ExecutionStrategy.cpp:2063-2066` 一致，买卖分别计，并按 `perYield` 二选一）：
 
 ```text
-fee = feeRate * price * qty * multiplier + perContract * qty
+perYield = true:
+  fee = (buyValueRate * buyQty + sellValueRate * sellQty) * multiplier
+
+perYield = false:
+  fee = (buyValueRate * buyValue + sellValueRate * sellValue) * multiplier
+      + (buyPerContract * buyQty + sellPerContract * sellQty)
 ```
+
+- 开仓与平仓都计费；买卖费率可以不同（平今、交易所返还）。
+- 单一费率会把 `daily_init.pnl` 写错，而 `pnl` 是次日回撤基准，错误会跨日继承；未实现 4 费率前不写 `pnl` 上生产。
 
 未实现：
 
@@ -831,20 +854,21 @@ enum StopReason {
 
 `EXITING` 内部用 `StopStage`，不再为每个子步骤建一个 `Phase`。
 
-| 原因 | 路径 | 说明 |
-|---|---|---|
-| `NORMAL` | `CANCEL -> HEDGE -> SNAPSHOT` | 撤报价；对冲残余方向敞口；保留已对冲的 spread 仓位 |
-| `SPREAD_AWAY` | `CANCEL -> SNAPSHOT` | 权威行为：撤单、保存、停策略；不平仓 |
-| `RISK` | `CANCEL -> FLATTEN -> SNAPSHOT` | 风险增强：撤单后逐腿平仓；需显式配置 |
-| `LEG2_REJECT` | `CANCEL -> FLATTEN -> SNAPSHOT` | 按权威行为只平 leg A；不保留未对冲 leg A |
-| `END_OF_DAY` | `CANCEL -> HEDGE -> SNAPSHOT` | 收盘前先撤单/对冲；1 分钟强制停止 |
+| 原因 | 默认路径（对齐权威） | 可选路径（显式配置） | 说明 |
+|---|---|---|---|---|
+| `NORMAL` | `CANCEL -> SNAPSHOT` | `+ HEDGE` | 权威 `HandleSquareoffNow` 只撤单+保存；`HEDGE` 仅在 `|exposure| > 0` 且显式开启时补敞口 |
+| `SPREAD_AWAY` | `CANCEL -> SNAPSHOT` | 无 | 权威行为：撤单、保存、停策略；不平仓 |
+| `RISK` | `CANCEL -> SNAPSHOT` | `+ FLATTEN` | 权威 RMS 路径不平仓；逐腿平仓是增强，默认关 |
+| `LEG2_REJECT` | `CANCEL -> FLATTEN(leg A) -> SNAPSHOT` | 无 | 权威 `Flat()` 只平 leg A，且不等待确认 |
+| `END_OF_DAY` | `CANCEL -> SNAPSHOT` | `+ HEDGE` | 权威 1 分钟路径是 `HandleSquareoffNow`（撤单+保存）；主动对冲尾部敞口是新增成本，默认关 |
 
 规则：
 
 - 进入 `EXITING` 后禁止新报价；
 - `CANCEL` 阶段等两腿所有订单终态，超时 `FAILED`；
 - `HEDGE` 只处理残余方向敞口，不改变已配对 spread 的仓位；对冲单发完后等其终态；
-- `FLATTEN` 只用于风险/leg2 拒绝/强制退出；平仓单发完后等其终态；
+- `FLATTEN` 默认只在 `LEG2_REJECT` 使用（平 leg A）；`RISK` 路径需显式配置才平仓，`END_OF_DAY` 默认不对冲尾部敞口，避免把权威的"撤单保存"改成"主动吃价差"；
+- `FLAT` 单只是"请求把策略净仓打到 0"，开平仍由 ORS 按自身持仓判定（§5.3）；发单前校验 `netQty != 0 && qty == |netQty|`，回报后校验 `netQty == 0`；
 - `SNAPSHOT` 只在订单终态、仓位稳定后执行；
 - 快照失败重试有限次，仍失败 -> `FAILED`，不进入 `STOPPED`；
 - 停止不等撤单确认就写快照，视为错误；
@@ -923,14 +947,27 @@ record StrategyHealth(
         Instant lastEventAt,
         String lastError,
         long duplicateFillCount,
-        long orphanFillCount) {}
+        long orphanFillCount,
+        boolean auditBehind) {}
 ```
 
-`lastEventAt`、`lastError`、两个计数由策略在处理事件时维护；`health()` 不返回无法填充的字段。
+`lastEventAt`、`lastError`、两个计数由策略在处理事件时维护；`auditBehind` 由 `StateSnapshotStore.auditAsync` 的结果驱动（§9.6）；`health()` 不返回无法填充的字段。
 
 ## 9. daily_init
 
-`daily_init` 的读模型和写模型是同一个 `DailySnapshot`：
+### 9.1 交接不变量
+
+`daily_init` 是下一交易日的**唯一输入源**；`tbhft_strategy.posdetail` 是审计副本与人工恢复材料。由此得五条不变量：
+
+| # | 不变量 | 违反时 |
+|---|---|---|
+| S1 | 文件是输入源，DB 只做审计；任何"DB 优先"的判定都是缺陷 | 交接方向错，按 DB 回退会丢当日成果 |
+| S2 | 输入必须是**本次更新写出**的文件，不是上一份遗留文件 | 启动校验失败，`FAILED` |
+| S3 | 写入成功必须可证明：文件 + sidecar meta（`forTradingDay`/`seq`/`sha256`） | 缺 meta 或 hash 不符 -> `FAILED` |
+| S4 | 写入前不得破坏旧文件：先写 tmp、校验、再原子替换 | 旧文件被截断 = 交接丢失 |
+| S5 | DB 落后不得阻塞交易，但必须可见（`auditBehind` + 标记文件 + 告警） | 静默落后，运维部署时会用旧 `posdetail` 覆盖好文件 |
+
+读模型和写模型是同一个 `DailySnapshot`：
 
 ```java
 record DailySnapshot(
@@ -946,24 +983,29 @@ record DailySnapshot(
         Carry carry) {}
 
 interface DailyInitProvider {
-    DailySnapshot load(StrategyId id, LocalDate tradingDay);
+    DailySnapshot load(StrategyId id, LocalDate tradingDay);   // 不通过则抛 InitFailure，不返回半成品
 }
 
 interface StateSnapshotStore {
-    SnapshotResult persist(DailySnapshot snapshot);
+    SnapshotResult persist(DailySnapshot snapshot);   // 文件 + meta；同步、必须成功
+    void auditAsync(DailySnapshot snapshot);          // DB 审计；异步、可重试
 }
 
 sealed interface SnapshotResult {
-    record Written() implements SnapshotResult {}
-    record Failed(String detail, boolean dbUpdated) implements SnapshotResult {}
+    record Written(long seq) implements SnapshotResult {}
+    record Failed(Stage stage, String detail) implements SnapshotResult {}
+
+    enum Stage { FILE_WRITE, FILE_VERIFY, META_WRITE }
 }
 ```
 
-### 9.1 读取
+`persist` 只覆盖文件与 meta；DB 审计是独立通道，两者失败语义不同，不能合并成一个 `Written/Failed(dbUpdated)`。
+
+### 9.2 读取
 
 `DailyInitProvider.load(strategyId, tradingDay)` 在 session READY 之前调用；`onStart` 只应用，不重新读文件。
 
-缺失、解析失败、合约不匹配、数值非法 -> 启动失败，不进入 `QUOTING`。
+缺失、解析失败、合约不匹配、数值非法、meta 校验失败 -> 启动失败，不进入 `QUOTING`。
 
 恢复：
 
@@ -987,7 +1029,7 @@ OrderRouter 绑定
 
 启动前必须确认 ORS 侧该策略无在途单；有则在途单人工处理，不猜测归属。
 
-### 9.2 旧格式
+### 9.3 旧格式与读侧规则
 
 `daily_init` 的 header 固定为：
 
@@ -1009,47 +1051,104 @@ max_pnl      = Carry.peakPnl
 pnl          = Carry.pnl + legA.realizedNet + legB.realizedNet
 ```
 
+读侧规则：
+
+```text
+2day != 0  -> 启动失败，告警，不猜测语义
+```
+
 说明：
 
-- `2day` 固定写 0，净仓全部写 `ytd1`；这是对旧字段语义的明确取舍。
-- `pnl` 不含未实现；`realizedNet = realized - fees`，手续费不能漏。
+- 权威读侧是 `netQty = ytd1 + 2day`（`PairwiseArbStrategy.cpp:50-54`），写入侧恒写 `0`；新系统也恒写 `0`，因此第 2 天起文件干净，`2day != 0` 只会出现在迁移第一天。
+- `2day` 语义未与 `tbadmin_agent` 确认前，相加可能重复计仓；因此先 fail closed，确认后再改为"相加并归一化重写"。
+- `pnl` 不含未实现；`realizedNet = realized - fees`，手续费按 4 费率口径（§5.5），不能漏。
 - 下一日未实现由恢复后的均价和盘口重算。
 - `max_pnl` 是策略级峰值，不是单腿峰值。
-- 旧格式没有交易日字段；部署必须保证文件属于目标交易日。运行时检查文件时间/部署元数据，无法确认则 fail closed。
-- 新系统需要 `px1/px2/max_pnl/pnl`，因此写完整 header；上线前必须验证 `tbadmin_agent` 解析器接受这些列。
+- 旧格式没有交易日字段，交易日归属由 §9.4 的 meta 承担，不再靠文件时间猜测。
+- 新系统写完整 header；上线前必须验证 `tbadmin_agent` 解析器接受这些列（§14-1）。
 
-### 9.3 快照写入
+### 9.4 写入协议
 
-`StateSnapshotStore.persist(DailySnapshot)` 是下一交易日状态交接，不是审计日志，不能被 `FactOutbox` 替代。
-
-`FactOutbox` 只承载可丢的审计事实；发送失败不回滚交易状态，但必须计数并告警。
+文件是下一轮输入，因此 `persist` 是"必须成功"的一次性动作，不是 best-effort。
 
 ```text
-1. 校验 snapshot
-2. 更新 tbhft_strategy.posdetail，检查 affected rows = 1
-3. 写 daily_init 临时文件，fsync
-4. 原子替换 data/daily_init.<strategyId>
-5. 返回 Written
+1. 生成 S（快照文本，字节唯一）；H = sha256(S)；D+1 = 下一交易日
+2. 写 daily_init.<sid>.tmp，fsync(fd)
+3. 回读 tmp，按 header 解析并逐字段比对 S；不一致 -> 重试一次，仍失败 -> Failed(FILE_VERIFY)
+4. 把当前 daily_init.<sid> 复制/硬链为 .prev（尽力，失败不影响正确性；必须在替换前做）
+5. rename(tmp -> daily_init.<sid>)，fsync(dir)
+6. 写 daily_init.<sid>.meta.tmp（forTradingDay=D+1, seq=n+1, sha256=H, writtenAt），
+   fsync -> rename -> fsync(dir)
+7. auditAsync(snapshot) 交给 DB 审计通道
 ```
 
-失败：
+规则：
+
+- 第 5 步之前任何失败都不碰旧文件；宁可本次 `Failed`，不留半个文件。
+- meta 最后提交：第 5、6 步之间崩溃会得到"文件是新的、meta 是旧的"，启动校验按 hash 失配 fail closed，是可检测的失败，而不是静默用旧数据。
+- `persist` 成功才允许进入 `STOPPED`；`Failed` 时策略停在 `EXITING`/`FAILED`，等重试或人工。
+- 重试策略：`FILE_WRITE`/`FILE_VERIFY` 退避重试，耗尽后 `FAILED` 并告警；不能因为"文件还在"就当成功。
+- 盘中崩溃不会写快照；下次启动靠 meta 的 `forTradingDay` 判定"漏了一天"，按 §9.5 拒绝自动启动。
+
+meta 字段：
 
 ```text
-DB 更新失败：
-  不写文件，返回 Failed(dbUpdated=false)
-
-DB 成功、文件失败：
-  返回 Failed(dbUpdated=true)
-  DB 是权威；tbadmin_agent 可从 posdetail 再生成文件
-  策略进入 FAILED，等重试/人工
+forTradingDay  该快照作为哪一交易日的输入（D+1）
+seq            单调递增；同一交易日重复写入时递增
+sha256         快照文本的 sha256
+writtenAt      写入时间
+consumedFor    onStart 成功应用后置为当日；用于识别盘中重启
 ```
 
-`tbadmin_agent` 的契约：
+### 9.5 启动校验
 
-- 它在下一次部署/改参时从 `posdetail` 写 `data/daily_init`，不是每次启动自动重写；
+```text
+读 daily_init.<sid> 与 daily_init.<sid>.meta
+```
+
+| 条件 | 判定 | 动作 |
+|---|---|---|
+| meta 缺失 | 首次迁移或旧部署 | 迁移模式：人工确认后写 meta，否则 fail closed |
+| `sha256(file) != meta.sha256` | 文件被覆盖或只写了一半 | fail closed + 告警，提示检查 `posdetail` 是否旧 |
+| `meta.forTradingDay != 今天` | 漏了一天：前一天没收尾，或盘中崩溃 | fail closed，人工确认 |
+| `meta.consumedFor == 今天` | 当天已经启动过（盘中重启） | 不自动启动，转人工对账 |
+| 全部匹配 | 正常交接 | 启动，`onStart` 成功后回写 `consumedFor` |
+
+- 绝不自动用 DB 覆盖文件；只提供显式运维命令 `--restore-from-db`（需人工确认）。
+- 文件损坏但 meta 完好时，允许读 `.prev` 并重新校验 hash；`.prev` 也不匹配则 fail closed。
+
+### 9.6 DB 审计
+
+```text
+auditAsync(snapshot):
+  UPDATE tbhft_strategy SET posdetail = S WHERE ...
+  要求 affected rows = 1
+  失败 -> 指数退避重试（30s/1m/2m/...，上限 10 分钟）
+       -> health.auditBehind = true，写 AUDIT_PENDING.<sid> 标记
+       -> 耗尽 -> P1 告警；策略保持 STOPPED（文件已正确，不需要 FAILED）
+  成功 -> 清除标记，auditBehind = false
+```
+
+- DB 失败不阻塞下一交易日，因为输入文件已经正确。
+- `AUDIT_PENDING.<sid>` 存在时禁止部署/改参（见 §9.7）；标记是空文件，不改 `daily_init` 格式。
+- `auditBehind` 必须进 `StrategyHealth` 与运维指标，不能只写日志。
+
+### 9.7 tbadmin_agent 契约
+
+已核实的行为（`tbadmin_agent/admin.cpp:3396`、`:1722`、`py/hft_manager.py:138`）：
+
+```text
+部署/改参时，agent 把 posdetail 原文写成 daily_init.<sid>
+posdetail 与 daily_init 是同一段文本
+```
+
+因此：
+
 - 字段顺序和 header 不能改；
 - 新系统不能把它当纯可视化读者；
-- 本地文件和 `posdetail` 必须能互相恢复。
+- DB 追平是防回灌的第一道闸：`posdetail` 与文件一致时，回灌是幂等的；
+- meta 的 hash 是第二道闸：`posdetail` 落后时回灌会让 `sha256(file) != meta.sha256`，启动被 §9.5 拦住，而不是拿旧仓位开跑；
+- `AUDIT_PENDING` 存在时，运维禁止部署/改参（写进 runbook），因为它意味着"现在回灌会冲掉好文件"。
 
 ## 10. 与 009 的关系
 
@@ -1104,13 +1203,19 @@ DB 成功、文件失败：
 14. leg A 成交 -> leg B 对冲 -> 敞口归零 -> 回到 `QUOTING`。
 15. leg B 非流控拒绝 -> 平 leg A -> 快照。
 16. 正常停止保留已对冲 spread，风险停止平仓。
-17. 停止时所有订单终态后才写快照；快照失败进入 `FAILED`。
-18. `daily_init` 写出后能读回同样的净仓、均价、EWMA、carry、峰值。
-19. DB 更新成功、本地文件失败时 `dbUpdated=true`，不误报 `Written`。
-20. 未知 `clientOrderId` 成交进入 orphan，不更新仓位。
-21. `quantAhead` 初始化：挂单价等于盘口档价时取该档数量，否则为 0。
-22. 成交减少 `quantAhead`；delete/modify 按 ahead/behind 扣减；add 增加 `quantBehind`。
-23. invisible-book：只有 `useInvisibleBook`、`level > 0`、档位有空隙、价差仍满足、且 `quantAhead > lotSize` 时才改善一个 tick。
+17. 停止时所有订单终态后才写快照；文件写或校验失败进入 `FAILED`，且旧文件保持原样。
+18. `daily_init` 写出后能读回同样的净仓、均价、EWMA、carry、峰值；meta 的 `seq/sha256` 与文件一致。
+19. 写入过程中崩溃（文件已替换、meta 未提交）：下次启动按 hash 失配 fail closed，不进入 `QUOTING`。
+20. `2day != 0` 的旧文件 fail closed；`2day == 0` 正常启动。
+21. 盘中重启：`meta.consumedFor == 今天` 时拒绝自动启动。
+22. 文件被旧 `posdetail` 回灌后 hash 失配，启动被拦住。
+23. `auditAsync` 失败：策略仍 `STOPPED`、`auditBehind=true`、`AUDIT_PENDING` 存在；恢复后标记清除。
+24. 4 费率：买卖费率不同、`perYield` 两种模式下 `fee` 与 `pnl` 与权威公式一致；开仓也计费。
+25. 停止路径默认值：`RISK`/`END_OF_DAY` 不主动平仓/对冲；`LEG2_REJECT` 只平 leg A。
+26. 未知 `clientOrderId` 成交进入 orphan，不更新仓位。
+27. `quantAhead` 初始化：挂单价等于盘口档价时取该档数量，否则为 0。
+28. 成交减少 `quantAhead`；delete/modify 按 ahead/behind 扣减；add 增加 `quantBehind`。
+29. invisible-book：只有 `useInvisibleBook`、`level > 0`、档位有空隙、价差仍满足、且 `quantAhead > lotSize` 时才改善一个 tick。
 
 ## 13. 范围边界
 
@@ -1119,14 +1224,15 @@ DB 成功、文件失败：
 - 订单数量小，`OrderBook` 只保留一个 `Map`；终态订单当日保留，保证迟到成交可幂等。
 - 行情使用 SDK 的 20 档盘口；leg A 按 `maxQuoteLevel=3` 逐档报价，leg B 深度价用 `FIX_SIZE`/`FADE_TICKS`；`quantAhead` 用聚合盘口估算，真实逐单排队位置不复刻。
 - 多配对、跨品种对冲比率、动态配对不在本设计。
-- 崩溃恢复不在本设计；盘中崩溃按人工对账处理。
+- 交接依赖 `daily_init.<sid>.meta` 旁挂文件（`forTradingDay`/`seq`/`sha256`/`consumedFor`），不修改 `daily_init` 的 header 与列序；meta 缺失视为迁移首日。
+- 崩溃恢复不在本设计；盘中崩溃按人工对账处理，`meta.consumedFor` 用于识别这种情况。
 - 009 的共享 SPI 修订在后续文档进行，010 只定义 PairArb 的领域模型。
 
 ## 14. 实现前必须验证
 
 1. `tbadmin_agent` 是否接受完整 header（含 `px1/px2/max_pnl/pnl`），以及字段顺序是否固定。**未验证**
 2. ORS 是否能在事件创建时生成 UUID，并在重发时复用同一个 `eventId`；否则成交幂等不成立。**已实现并有测试**：生成逻辑收敛到 `src/infra/EventId.{h,cpp}`，`ensureEventIdString()` 只在字段为空时生成；`tests/unit/EventIdTest.cpp`（`ctp_event_id`）覆盖格式、生成一次、重发复制后不被覆盖、预置值不被覆盖。190 上 20/20 通过
-3. `daily_init` 没有交易日字段，部署链路如何保证文件属于当天。**未验证**
+3. `daily_init` 没有交易日字段，部署链路如何保证文件属于当天。**已由 §9.4/§9.5 解决**：交易日归属移到 sidecar meta 的 `forTradingDay`，启动校验不匹配即 fail closed；剩余风险只在迁移首日——meta 尚不存在，需人工确认后写入。
 4. `FROZEN` / `MODIFY_*` 当前 ORS 是否真的不发；若会发，必须补状态或明确 fail closed。**未验证**
 5. ORS 重发时是否真正复用同一个 `eventId`；contract/SDK 已定义该字段。**已实现并有测试**：contract `eb16d02`、SDK `a36312b` 已携带 `eventId`；`OrsContractTest` 覆盖 36 字节线上往返、重发重编码整帧一致、空值保持为空、超长拒绝截断。190 上通过
 

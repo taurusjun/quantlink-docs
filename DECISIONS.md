@@ -253,3 +253,24 @@
 影响：实现可以开始。但实现前必须先闭环 `010` §14 的三个未验证项（`tbadmin_agent` header、`daily_init` 交易日归属、`FROZEN`/`MODIFY_*` 是否真不发），并确定 `StateSnapshotStore` 的写入边界（策略直连 DB 还是经 Local Agent）；边界未定则 `010` §9.3 继续视为待修订。未闭环前不进入 190 联调与发布。
 
 链接：`设计/v4/009-tradebot-strategy-architecture.md`、`设计/v4/010-pairarb-strategy-java-design.md`、`quantlink-fasttrade/docs/v4/2026-12-02-fasttrade-pairarb-skeleton-design.md`
+
+---
+
+## 2026-12-07 — daily_init 交接、开平语义与费率口径
+
+状态：accepted
+
+背景：2026-12-07 独立评审（基准 `company/tb_origin/tbsrc`）发现 7 项阻断，其中 4 项是事实认定问题，不属于措辞。`daily_init` 是下一交易日的唯一输入，`tbhft_strategy.posdetail` 只是审计副本；公司 ORS 用自身持仓决定开平；权威费用是买卖分别计。
+
+决定：
+
+1. **文件是输入源，且必须是本次更新写出的文件**。`persist` 只负责文件 + sidecar meta（`daily_init.<sid>.meta`：`forTradingDay`/`seq`/`sha256`/`consumedFor`），同步、必须成功；写入走"tmp → fsync → 回读校验 → rename → meta 最后提交"，启动按 hash 与 `forTradingDay` 校验，不匹配 fail closed。DB 退为审计（`auditAsync`），失败时 `STOPPED` + `auditBehind` + `AUDIT_PENDING`，不阻塞交易。
+2. **`2day != 0` 的旧文件 fail closed**，确认语义后再改"相加并归一化"。
+3. **`Offset` 只作审计意图**：开平由公司 ORS 按自身持仓推导（`orsChina src/ORSServer.cpp:488-540`），`tb_origin` 的 C++ 侧从不设 `PosDirection`；`FLAT` = 请求把策略净仓打到 0，发单前后做净值校验；`RISK`/`END_OF_DAY` 默认不主动平仓/对冲，`LEG2_REJECT` 只平 leg A。
+4. **费率 4 个口径 + `perYield`**（买/卖 × 比例/每手），`pnl = realized - fees`；未实现前不写 `pnl` 上生产。
+
+替代方案：DB 为权威（早期 `010` §9.3 写法）；忽略 `2day`；把 `CLOSE` 当平仓指令；单一费率。全部不采用，理由分别是丢交接、丢仓、错单、污染次日回撤基准。
+
+影响：`010` §9 重写、§5.3/§5.5/§7.1/§8.2/§12/§13/§14 同步；`009` §7/§15；骨架 §14/§16/§18。剩余修订（对冲模型 R1–R5、平台能力 P1–P6）见 `设计/v4/plans/2026-12-07-tradebot-revision.md`。
+
+链接：`设计/v4/010-pairarb-strategy-java-design.md` §9、`设计/v4/plans/2026-12-07-tradebot-revision.md`、`quantlink-fasttrade/docs/v4/2026-12-02-fasttrade-pairarb-skeleton-design.md` §14

@@ -1,6 +1,6 @@
 # 009 TradeBot 策略架构（v4）
 
-- 状态：定稿（2026-12-06 评审通过）
+- 状态：定稿（2026-12-06 评审通过）；2026-12-07 评审：线程模型（P2）与 READY 门禁（P3）待修订
 - 日期：2026-12-06
 - 范围：TradeBot 多策略组合、事件循环、订单路由、策略 SPI、账本所有权
 - 依据：`001`、`007`、`008`、`010`，以及 `tb_origin` 的 `ExecutionStrategy` / `PairwiseArbStrategy`
@@ -195,9 +195,7 @@ record OrderIntent(
 
 - `OrderType` 使用 contract 的 `LIMIT / MARKET`；
 - IOC 使用 `OrderDuration.IOC`，不要造 `OrderType.IOC`；
-- `Offset` 映射 contract 的 `PositionDirection`：
-  - `QUOTE_LEG_A` / `HEDGE_LEG_B` 用 OPEN；
-  - `FLAT` 用 CLOSE；
+- `Offset` 只作审计意图，不驱动开平：公司 ORS 用自身持仓推导 Open/Close/CloseToday（`orsChina src/ORSServer.cpp:488-540`），`tb_origin` 的 C++ 侧也从不设置 `PosDirection`。`FLAT` 的语义是"请求把策略净仓打到 0"，由策略侧做净值校验；
 - `OrderIntent` 不包含 `clientOrderId`，由执行适配器分配；
 - `Dependency` 只用于审计关联，不驱动执行等待。
 
@@ -354,6 +352,6 @@ SUBMITTING / ACKED
 1. `Strategy` 的事件回调和账本所有权是否完整。
 2. `ExecutionEvent.eventId` 的 contract/SDK 来源。
 3. 迟到成交在终态订单上的反向/修正路径。
-4. `OrderIntent` 的 `Offset/PositionDirection` 映射。
+4. `Offset` 仅审计意图、不驱动开平；`FLAT` 的净值校验是否覆盖 leg A/leg B 两侧。
 5. `OrderRouter` 注册时机和 orphan 处理。
 6. `daily_init` 的读模型/写模型是否只有一个。
