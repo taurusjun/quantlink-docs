@@ -82,7 +82,7 @@ ORSServer::ProcessRequest               ← Aeron poll 线程
 
 **修复已验证**（2026-12-08 23:05）：根因是第三方 RMS 的 `signalcallback.h` —— `SIGNAL_INIT` 的数组未零初始化，且 `_INVOKE_SIGNAL_` 直接解引用槽位。修复为「零初始化 + 判空并打印 signal id」，重编重装后同一压测跑完：**ORS 存活、无 crash 文件**，supervisor log 出现 `rms: signal 0 has no registered handler`。`Signals` 枚举里 0 = `RMS_ERROR`，即 ORS 未注册错误回调；当前以"跳过 + 记录"降级，后续可补注册把拒绝原因写进结构化日志。同一轮 33 笔 submitted / 30 笔 rejected（属**交易所/CTP** 拒绝，不是 RMS）。
 
-**2026-12-08 23:35 对齐公司 ORS**：`RmsError`/`RmsWarning` 本来就实现了（构造响应 + `transport_.sendResponse` + `ors.rms.error`），但从未注册信号。已在 `initRmsImpl` 后注册两个回调（`2529023`），编译+安装通过，重跑：ORS 存活、无 crash 文件。**但这一轮没有触发 RMS 拒绝**（只产生 2 笔报价，交易所层面也没拒），因此 `ors.rms.error` 尚未被观察到——需要一笔**故意违规**的委托（超限价/超仓位）才能验证回调真的生效。
+**2026-12-08 23:35 对齐公司 ORS**：`RmsError`/`RmsWarning` 本来就实现了（构造响应 + `transport_.sendResponse` + `ors.rms.error`），但从未注册信号。已在 `initRmsImpl` 后注册两个回调（`2529023`），编译+安装通过，重跑：ORS 存活、无 crash 文件。**回调已用违规单验证生效**（2026-12-08 23:38）：把 `bidSize/askSize` 调到 100 触发 RMS 限制，日志出现 4 条 `ors.rms.error`，样本 `order_id=25000009 error_code=100107`（= `E_RMS_TOTAL_ORDERS_PER_TRADE_LIMIT_BREACHED` "Total Order Per Second Limit breached"），ORS 存活、无 crash。RMS 链路（检查 → 信号 → 拒绝响应 → 结构化日志）闭环。
 
 **早期记录（保留）**：**ORS 崩溃（2026-12-08 22:00:39）**：下单/撤单跑完后 ORS 段错误退出（supervisor 记录 `Segmentation fault (core dumped)`，退出码 139），崩溃前日志无 ERROR/WARN，系统未开启 core 收集，暂无可用的 backtrace。这是继续验证"成交→对冲"的阻塞项。日志现状评估：够还原"何时崩、崩前有哪些委托"，**不够定位崩溃点**（无 signal handler、无 core、无最后报文上下文、无心跳）——补齐建议见 `plans/2026-12-08-ors-crash-observability.md`。
 
