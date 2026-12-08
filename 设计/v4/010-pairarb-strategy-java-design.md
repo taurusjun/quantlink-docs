@@ -973,7 +973,7 @@ enum StopReason {
 |---|---|---|---|---|
 | `NORMAL` | `CANCEL -> HEDGE-to-zero -> SNAPSHOT` | 无 | 权威 `HandleSquareoff:1036-1049`：`Exposure()==0 && !HasUnTradedOrder()` 才直接保存；否则置 `m_wating_stop` + 撤单，之后每笔成交后按 `Exposure()` 补到 0，归零才保存（`:529-567`） |
 | `SPREAD_AWAY` | `CANCEL -> SNAPSHOT` | 无 | 权威行为：撤单、保存、停策略；不平仓 |
-| `RISK` | `CANCEL -> SNAPSHOT` | `+ FLATTEN` | 权威 reject>200 只置 `onFlat/onCancel` + `m_Active=false`，不撤单、不保存；逐腿平仓与快照都是增强，默认关 |
+| `RISK` | `CANCEL -> SNAPSHOT` | `+ FLATTEN` | 分两种：reject>200 权威只置 `onFlat/onCancel` + `m_Active=false`，不撤单不保存（本设计补撤单+快照）；RMS 限额拒绝（§6.7）权威**确实平仓**，默认走 `FLATTEN` |
 | `LEG2_REJECT` | `CANCEL -> FLATTEN(leg A) -> SNAPSHOT` | 无 | 权威 `Flat()` 先撤两腿全部单、再按 `Exposure()` 平 leg A，且不等确认 |
 | `END_OF_DAY` | `CANCEL -> SNAPSHOT` | `+ HEDGE` | 权威 3 分钟路径（`:982-1019`）：撤全部未成交单；无挂单且净仓≠0 时 `m_Active=false` **停报价、留敞口**，累计 10 次后强制保存并告警 `strategy pos uneven`。没有"准备对冲" |
 
