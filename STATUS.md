@@ -60,7 +60,7 @@
 
 ## 下一步
 
-0. `plans/2026-12-08-tradebot-implementation.md`：M0 骨架、M1 账本、M2 报价已完成（`tradebot` 63 测试，190 全绿）；下一步 M3 对冲与风控。
+0. `plans/2026-12-08-tradebot-implementation.md`：M0 骨架、M1 账本、M2 报价、M3 对冲与风控已完成（`tradebot` 93 测试，190 全绿）；下一步 M5 旁路（按计划先于 M4）。
 
 1. 按 `设计/v4/plans/2026-12-07-tradebot-revision.md` 执行 P1–P6（SDK/ORS 平台能力）；R 系列与 S 系列已完成（2026-12-08）。
 2. 在 190/agent 环境验证 `daily_init` 两个解析器的兼容性（S5）。

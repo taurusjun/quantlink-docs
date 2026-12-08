@@ -121,9 +121,11 @@ quantlink-fasttrade/
 - 深度不足时用最后一档 ± `fadeTicks`；
 - `useInvisibleBook` 关闭时价格不改善（默认）。
 
-### M3 对冲与风控
+### M3 对冲与风控 — **已完成（2026-12-08）**
 
-产出：`HedgePolicy`（四路径）、`RiskPolicy`、流控、拒绝计数、收盘检查、`onTimer`。
+产出（`tradebot/hedge`、`tradebot/risk`）：`Exposure`、`HedgeParams`（阈值 = lots × max(size,bidSize,askSize)）、`HedgePlanner`（周期末主路径 + 回调路径 + 早退 + 流控门 + IOC 语义）、`StoppedFillPlan`（停止后成交的反向单）、`RiskPolicy`（纯判定）、`RiskVerdict`、`LegBReject`、`FlowControl`（1 秒语义，标注为对权威 int 截断缺陷的修正）、`RmsCap`（仅 FLAT 截断、折半取整、下限一手）、`CloseSchedule`（3 分钟撤单 / 1 分钟退出）、`StopPlan`（各停止原因的默认动作）、`StopReason`。
+
+实际交付：30 个测试（`HedgePlannerTest` 9、`RiskPolicyTest` 6、`StopPlanTest` 5、`RmsCapTest` 4、`CloseScheduleTest` 2、`FlowControlTest` 2、`StoppedFillPlanTest` 2），190 全绿；`tradebot` 93。
 
 验收：13、14、15、16、25、30、39。
 
@@ -197,7 +199,7 @@ quantlink-fasttrade/
 | M0 ✅ | 44（配置门禁）、路由/orphan 基础、异常隔离 | U + C |
 | M1 ✅ | 1、2、3、4、5、6、7、24、32、33、34、37、41、42、43 | U（PnL/账本）+ C（事件适配） |
 | M2 ✅ | 8、9、10、11、12、29、38、39、40 | U（spread/深度价/偏斜/报价决策）+ I（报价循环） |
-| M3 | 13、14、15、16、25、26、27、28、30、31、35 | U（四路径判定）+ I（两腿链路） |
+| M3 ✅ | 13、14、15、16、25、26、27、28、30、31、35 | U（四路径判定）+ I（两腿链路） |
 | M4 | 17、18、19、20、21、22、23、36 | U（写入协议/矩阵）+ I（断电点模拟） |
 | M5 | 多策略隔离、FactOutbox 丢包计数、健康聚合 | C + I |
 | M6 | 见 §6.2 的 E1–E6 | E |
