@@ -733,7 +733,24 @@ q < 0:
 
 ### 6.1.2 队列位置与 invisible book
 
-**这一节是设计新增，不是权威的移植**。权威的 `SetQuantAhead`（`ExecutionStrategy.cpp:700-766`）依赖**逐笔增量**字段 `m_newPrice/m_newQuant/m_oldQuant` 与 `MDUPDTYPE_TRADE/DELETE/MODIFY/ADD`，而 CTP 只给快照（两套 ORS 都把 `updateType` 写成 `'O'` 或 0），所以它在 CTP 上实际是空操作；`PairwiseArbStrategy` 又覆写了 `MDCallBack`、不调基类，策略侧更是走不到。我们把 `quantAhead` 改成差分推断后，它是**新的估算机制**，受 `useInvisibleBook` 开关保护。
+**权威里这部分是"初始化活着、更新死了"，必须拆开看**：
+
+| 部分 | 权威行为 | 在 CTP 上 |
+|---|---|---|
+| **初始化** | 下单时 `m_quantAhead = (bidPx[level]==price) ? bidQty[level] : 0`（`ExecutionStrategy.cpp:1581`、`ExtraStrategy.cpp:248`） | **活的**。开仓即锁定该档可见量 |
+| **动态更新** | `SetQuantAhead`（`:700-766`）依赖 `m_newPrice/m_newQuant/m_oldQuant` 与 `MDUPDTYPE_*` | **死的**。CTP 只有快照，两套 ORS 把 `updateType` 写成 `'O'`/0；且受 `USE_AHEAD_PERCENT`（默认 false）门控，PairArb 覆写 `MDCallBack` 也不调基类 |
+| **价格改善** | `GetAskPrice_first`/`GetBidPrice_first`（`:1180-1198`）在 `m_bUseInvisibleBook && level>0 && 档位有空隙 && 价差仍满足 && quantAhead > lotSize` 时改善一个 tick | **活的**。`m_bUseInvisibleBook` 由命令行 `useInvisibleBook=1` 开启（默认 false，`main.cpp:525-531`） |
+
+所以在权威的实盘路径上：`quantAhead` 是**下单时的一次性快照**，之后不再变化；改善逻辑照常可用。
+
+本设计据此拆成两档：
+
+```text
+必做（对齐权威）：下单时按档位可见量初始化 quantAhead；实现 useInvisibleBook 的价格改善；默认关
+可选（设计新增）：用前后盘口差分滚动更新 quantAhead —— 权威没有，默认关，开启后属行为偏离
+```
+
+**`updateType` 在 CTP 路径上不可用（两套 ORS 都已核对）**：
 
 **`updateType` 在 CTP 路径上不可用（两套 ORS 都已核对）**：
 
@@ -1549,9 +1566,9 @@ PairwiseArbStrategy.cpp:1102-1133   文件与 DB 用同一个 ss.str()，因此�
 35. RMS 限额拒绝：`rmsQtyCap` 首次为 `|netQty|`、再次折半（按 `lotSize` 取整、下限一手）；**仅 `FLAT` 单被截断，报价与对冲量不变**；平仓分多轮，轮次耗尽才 `FAILED`。
 36. `Resume`：`STOPPED -> QUOTING`，不重读 `daily_init`，`hedgeRepeat` 置 1，meta `dirty=true` 且**原子落盘**；`persist` 后 `dirty=false` 可自动启动；`--resign` 清 `dirty` 并记审计。
 37. 未知 `clientOrderId` 成交进入 orphan，不更新仓位。
-38. `quantAhead` 初始化：挂单价等于盘口档价时取该档数量，否则为 0。
-39. 成交减少 `quantAhead`；delete/modify 按 ahead/behind 扣减；add 增加 `quantBehind`。
-40. invisible-book：只有 `useInvisibleBook`、`level > 0`、档位有空隙、价差仍满足、且 `quantAhead > lotSize` 时才改善一个 tick。
+38. `quantAhead` 初始化（必做）：挂单价等于盘口档价时取该档可见量，否则为 0；此后**不再变化**。
+39. invisible-book 改善（必做）：`useInvisibleBook=true`、`level>0`、档位有空隙、价差仍满足、`quantAhead > lotSize` 时价格改善一个 tick；任一条件不满足则原价。
+40. 滚动更新（可选、默认关）：开启后才按成交/档位差分更新 `quantAhead`；关闭时与权威一致（静态快照）。开关打开时必须在日志里标注"偏离权威"。
 41. PnL 与权威逐项对账（非 perYield）：非法 `perYield` 配置被拒绝；一条腿"开仓 → 部分平 → 全平"全过程中 `feeThisTrade/totalFee/realizedAtFlat/unrealized/legNet` 与权威公式逐项相等。
 42. 未实现必须含平仓成本：多头 `bid` 估值时减去 `bid*sellExchTx*multiplier` 与 `sellExchContractTx`；空头对称。只算 `q*(mark-avg)*mult` 的实现在陡峭盘口下会被测试抓出。
 43. 峰值与回撤：`pairNet` 先更新再比较；`peakPnl` 单调不减；`drawdown = peak - net` 为正值；阈值触发只告警不改变 `Phase`。

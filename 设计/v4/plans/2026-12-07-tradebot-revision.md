@@ -199,7 +199,7 @@ error: malformed response frame dropped（onResponse）
 
 | 项 | 权威对应物 | 结论 | 处置 |
 |---|---|---|---|
-| **D3** `quantAhead` 逐笔细节 | `SetQuantAhead`（`ExecutionStrategy.cpp:700-766`）：依赖 `m_newPrice/m_newQuant/m_oldQuant` 与 `MDUPDTYPE_TRADE/DELETE/MODIFY/ADD` | CTP 是快照、两套 ORS 都把 `updateType` 写成 `'O'`/0，且 PairArb 覆写 `MDCallBack` 不调基类 → 权威这条在 CTP 上是**死代码** | 已在 `010` §6.1.2 标注"设计新增"；保留 clamp 与按价位匹配两处修正 |
+| **D3** `quantAhead` 逐笔细节 | 三段：初始化（`:1581` 下单时取档位可见量，**活**）、动态更新（`SetQuantAhead:700-766`，**CTP 上死**）、价格改善（`GetAskPrice_first:1180`，**活**，`useInvisibleBook` 默认关） | 不是全死：初始化与改善是活路径，只有滚动更新是死代码 | `010` §6.1.2 拆成"必做（静态种子 + 改善）/ 可选（滚动更新，默认关）" |
 | **D4** `mark()`/`updateQueue()` | `ExtraStrategy::Update:505-515`：bid/ask[0] 变化即 `CalculatePNL()`；`USE_AHEAD_PERCENT` 时才 `SetQuantAhead` | 权威没有独立方法名，但语义可一一对应 | 已在 `010` §4.3 定义两方法的触发条件与副作用边界 |
 | **D5** 费率配置来源 | "交易费用文件" CSV，按合约匹配，列 `[2..5]`，未命中 `exit(1)`（`TradeBotUtils.cpp:2460-2540`） | 权威有明确来源，我们之前只写"需对齐" | 已在 `010` §5.5 写明同一文件与列序；未命中降级为单策略 `FAILED` |
 | **D6** `FactOutbox`/`Clock`/`OrderView`/三个 Policy | 权威分别用 `TBLOG`+`SendMonitorStrat*`、`Watch::GetCurrentTime`、`OrderStats` map、策略内联代码 | **无对等抽象**，是我们自己的分层 | 标注为设计新增，不要求逐行对齐；语义映射见下表 |
