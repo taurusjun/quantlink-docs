@@ -165,9 +165,18 @@ quantlink-fasttrade/
 - `FactOutbox` 满时丢弃并计数，交易继续；
 - 日志事件符合 `logging/non-order-log-design.md` §8.1。
 
-### M6 190 E2E
+### M6 190 E2E — **部分完成（2026-12-08）**
 
-产出：SimVenue 两腿链路、回放脚本。
+产出：`TradeBotMain`（`--config`/`--check`/`--resign`/`--trading-day`/`--stop-timeout-seconds`）、`application` 插件（`installDist` 出可执行 distribution）、`scripts/e2e-190.sh`、`scripts/tradebot.properties.example`。
+
+已在 190 验证：
+
+```text
+./gradlew :tradebot:installDist            -> OK
+tradebot --config ... --check              -> config ok: bot=fasttrade-190 strategies=1 symbols=2
+```
+
+**未验证**：真实 ORS + SimVenue 的两腿链路、三条异常路径（重复 eventId / orphan / 背压）。这些需要在 190 上部署 ORS 与 SimVenue 后跑 `scripts/e2e-190.sh`——脚本已把步骤、断言和超时写死，缺的是环境而不是代码。
 
 验收：
 
@@ -210,7 +219,7 @@ quantlink-fasttrade/
 | M3 ✅ | 13、14、15、16、25、26、27、28、30、31、35 | U（四路径判定）+ I（两腿链路） |
 | M4 ◐ | 17、18、19、20、21、22、23、36（纯逻辑部分已完成；DB 通道与 agent 实测待补） | U（写入协议/矩阵）+ I（断电点模拟） |
 | M5 ✅ | 多策略隔离、FactOutbox 丢包计数、健康聚合 | C + I |
-| M6 | 见 §6.2 的 E1–E6 | E |
+| M6 ◐ | 见 §6.2 的 E1–E6（可执行文件与脚本已就绪，真实链路待环境） | E |
 
 规则：
 
