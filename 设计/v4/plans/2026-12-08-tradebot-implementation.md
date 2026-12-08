@@ -179,9 +179,11 @@ quantlink-fasttrade/
 
 测试分四层，每层有明确的运行位置：
 
+**所有测试只在 190 执行**（`AGENTS.md` 硬规则第 8 条）：本地只编辑与 rsync，跑测试一律 ssh 到 190 的干净副本，避免本地 macOS 工具链差异与"本地绿、190 红"。
+
 | 层 | 说明 | 运行 | 依赖 |
 |---|---|---|---|
-| U 单元 | 纯逻辑，注入 `Clock`，无 I/O | 本地/190 的 JUnit | 无 |
+| U 单元 | 纯逻辑，注入 `Clock`，无 I/O | **190** 的 JUnit | 无 |
 | C 组件 | gateway + router + adapter + fake transport | 190 | 无 Aeron |
 | I 集成 | 进程内 fake venue（同步、确定） | 190 | 无 Aeron |
 | E E2E | 190 + ORS + SimVenue + contract | 190 | 完整发布 |
@@ -201,6 +203,7 @@ quantlink-fasttrade/
 规则：
 
 - 每条验收至少有一个**自动化用例**，命名带验收号（如 `case21_restartSameDayIsRefused`），便于对照；
+- 每个里程碑完成时，记录"190 + 命令 + 测试数 + 结果"三件套；本地结果不作为证据；
 - U/C/I 每层在对应 M 完成时必须全绿，否则该 M 不算完成；
 - 44 条全部有用例是 M6 的准入条件。
 
