@@ -233,7 +233,8 @@ record OrderRef(ClientOrderId id, InstrumentId instrument, Side side,
                 PositionDirection direction, long filledQty) {}
 
 sealed interface CommandOutcome {
-    record Sent(ClientOrderId id) implements CommandOutcome {}
+    record Sent(ClientOrderId id) implements CommandOutcome {}     // 已交给 Aeron 并被接受
+    record Queued(ClientOrderId id) implements CommandOutcome {}   // 背压，已入 SDK 出站队列
     record NotSent(String reason, boolean retryable) implements CommandOutcome {}
 }
 ```
@@ -242,7 +243,10 @@ sealed interface CommandOutcome {
 
 - `submit` 分配 `clientOrderId`；
 - 发送前注册到 `OrderRouter`；
-- `Sent` 只表示发送调用成功，不等于 ACK；
+- `Sent` **保持原义**：本次调用内已交给 Aeron 且被接受发布；它不等于 ACK；
+- `Queued` 是新增状态，不是 `Sent` 的同义词：传输层背压时帧已进入 **SDK 出站队列**，由 poll 迭代发布；调用方不得把 `Queued` 当成"已发出"；
+- 队列属于 SDK 传输层（`OutboundQueue` + `OutboundDrainer`），策略层不感知队列、不参与重试；队列满时返回 `NotSent(retryable=false)`；
+- 出站队列的排空在 poll 循环里做，单次迭代有批上限，保证行情处理不被发送饿死；
 - `NotSent` 表示本地/传输失败，订单未发出；
 - `cancel` 必须带 `OrderRef`：SDK 的 `OrsCancelRequest` 需要 `symbol/exchangeType/side`（`OrsCancelRequest.java:8-20`），只有 `clientOrderId` 无法构造；
 - 执行适配器不修改策略账本。

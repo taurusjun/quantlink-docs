@@ -30,7 +30,7 @@
 | ID | 工作项 | 现状 | 验收 |
 |---|---|---|---|
 | P1 | SDK 跳过畸形行情帧并计数 | **已完成**：`MalformedFrameGuard` 只包住 decode，listener 异常仍向上抛；连续 100 帧升级为停止 SDK + `onError`；`malformedFrameCount()` 可读 | 190：SDK 全量 18 测试通过（1 skipped = live），新增 5 守卫用例 + 1 畸形帧用例 |
-| P2 | 出站发送不阻塞 poll 线程 | `submitNewOrder` 同步、`synchronized`、超时上限 6s | 背压下发送线程与回调线程分离；`submit` 返回 `NotSent` 有明确预算；190 压测 |
+| P2 | 出站发送不阻塞 poll 线程 | **已完成**：`submit*` 改为单次尝试 + 背压入队（`OutboundQueue`/`OutboundDrainer`），排空在 poll 迭代内、单次批上限 8；`Sent` 语义不变，新增 `Queued`；队列满返回 `NotSent` | 190：SDK 25 测试通过（含 7 个队列/排空用例） |
 | P3 | ORS 发布 `SessionEvent` | 全仓只有 `sendSession` 定义，无调用者 | ORS 在 `READY`/断开时发布；或删除 READY gate 改为 register 成功即启动（二选一定） |
 | P4 | `orderId` 当日续号 | `OrderIdAllocator` 每次从 0 开始，SDK 按 `clientId` 过滤回报 | 同日重启不重复分配；或启动时换 `clientId` 并确认 ORS 无在途单；orphan 可撤 |
 | P5 | `CancelRejected` 的 reason | `OrsResponseEvent` 只有 `errorCode` | 设计改为按 `errorCode` 映射文本，字段改名 `errorMessage` |
