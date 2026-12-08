@@ -310,7 +310,7 @@ sealed interface ExecutionEvent {
 
 `OrsResponse.eventId` 和 SDK `OrsResponseEvent.eventId` 已定义，类型为 UUIDv7。
 
-`errorMessage` 不是 SDK 字段：`OrsResponseEvent` 只有 `errorCode`（`OrsResponseEvent.java:9-22`），wire 也没有 `Reason`。所有 `errorMessage` 都是**由 `errorCode` 映射出的枚举文本**，映射表随实现提供，不允许在适配器里临时拼字符串。
+`errorMessage` 不是 SDK 字段：`OrsResponseEvent` 只有 `errorCode`（`OrsResponseEvent.java:9-22`），wire 也没有 `Reason`。所有 `errorMessage` 一律 `ErrorCodes.describe(errorCode)`——这张表就是权威 `getErrorCodeDesciption()`（`errorcodes.h:106`）加 CTP 厂商 `error.xml` 的本地副本（ORS/RMS 64 + CTP 280）。不允许在适配器里临时拼字符串；未收录的码返回 `unknown error code N`。
 
 `Fill` 与 `CancelRejected` 的形状以 010 §8.1 为准（PairArb 的实际需求），两份文档必须逐字段一致。
 

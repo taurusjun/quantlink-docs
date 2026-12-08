@@ -33,7 +33,7 @@
 | P2 | 出站发送不阻塞 poll 线程 | **已完成**：`submit*` 改为单次尝试 + 背压入队（`OutboundQueue`/`OutboundDrainer`），排空在 poll 迭代内、单次批上限 8；`Sent` 语义不变，新增 `Queued`；队列满返回 `NotSent` | 190：SDK 25 测试通过（含 7 个队列/排空用例） |
 | P3 | ORS 发布 `SessionEvent` | 全仓只有 `sendSession` 定义，无调用者 | ORS 在 `READY`/断开时发布；或删除 READY gate 改为 register 成功即启动（二选一定） |
 | P4 | 同日重启的订单归属 | **已完成**（对比权威后改方案）：SDK 增加 `ACCOUNT`/`CLIENT_ID` 两种过滤，默认 `ACCOUNT`（对齐权威 live 配置，旧单成交可见）；`(clientId, count)` 落盘支持续号；未知 orderId 进 orphan | 190：SDK 34 测试通过（新增 `ResponseFiltersTest`、`OrderIdStateStoreTest`） |
-| P5 | `CancelRejected` 的 reason | `OrsResponseEvent` 只有 `errorCode` | 设计改为按 `errorCode` 映射文本，字段改名 `errorMessage` |
+| P5 | `errorMessage` 来源 | **已完成**：SDK 内置 `ErrorCodes.describe()`（344 条 = 权威 ORS/RMS 64 + CTP 厂商 280）；wire 无文本字段，与权威一致 | 190：SDK 39 测试通过 |
 | P6 | `daily_init` 往返验证 | `tbadmin_agent` 解析器是否接受完整 header 未验证 | 190/agent 环境双向 round-trip（`010` §14-1） |
 
 ## 4. 顺序

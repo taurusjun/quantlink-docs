@@ -1164,7 +1164,9 @@ sealed interface ExecutionEvent {
 ```
 
 - `quantity` 只在 `CancelRejected` 上有意义：来自撤单回报的 `Quantity`，用于 §6.6 的按全成补记；SDK 的 `OrsResponseEvent.quantity` 是 `int`，适配器需显式宽化，越界按 I1 拒绝。
-- `errorMessage` 不是 SDK 字段，必须由 `errorCode` 映射（§9 同一约定），不允许拼字符串。
+- `errorMessage` 不是 wire 字段：公司 ORS 的 `ResponseMsg` 只有 `ErrorCode`（`hftbase/CommonUtils/include/orderresponse.h:451`），契约也只有 `errorCode`。文本一律**本地映射**，与权威的 `getErrorCodeDesciption()`（`errorcodes.h:106`）一致：
+  - `errorMessage = ErrorCodes.describe(errorCode)`（SDK 内置表：ORS/RMS 64 条 + CTP 280 条，共 344 条）；
+  - 未收录的码返回 `"unknown error code N"`，不允许拼业务解释。
 
 | ORS wire 事件 | 领域事件 |
 |---|---|
