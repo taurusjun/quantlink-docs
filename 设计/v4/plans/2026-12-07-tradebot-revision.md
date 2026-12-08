@@ -217,3 +217,19 @@ error: malformed response frame dropped（onResponse）
 | `QuotePolicy`/`HedgePolicy`/`RiskPolicy` | 策略内联代码（`SendOrder`/`ShouldHedge`/`Flat`） | 纯判断，不持有状态 |
 
 **结论**：D3/D4/D5 已按权威落文档；D6 是自研分层、无对等物；D7 与权威的**同步 in-process 模拟**不同，测试策略要相应调整；P3 不再是必要项；P6 只剩环境实测。
+
+## 13. 权威方法覆盖矩阵（2026-12-08）
+
+新增 `ref/005-authority-method-coverage.md`，逐方法列出 `PairwiseArbStrategy`（39）与 `ExecutionStrategy`（48）的状态：
+
+```text
+PairArb : ported 31 / monitor 2 / dead 6
+ExecutionStrategy : ported 11 / implicit 8 / monitor 5 / unreachable 5 / out-of-scope 15 / unexamined 4
+```
+
+用途：
+
+1. 以后问"某行为对齐了吗"直接查表，不再靠抽样重读 4000 行；
+2. `unreachable` 的 5 个方法写进实现评审（`CheckSquareoff`、基类 `MDCallBack`/`ORSCallBack`/`HandleSquareoff`、`SetQuantAhead`），防止实现者按基类语义补错；
+3. `dead` 的 6 个方法明确不移植；
+4. `unexamined` 的 4 个（`SetCheckCancelQuantity`/`Reset`/`GetInstrumentStats`/`GetTradeTime`）作为下一轮定向确认清单。

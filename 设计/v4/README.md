@@ -18,6 +18,7 @@
 - Pairwise 业务表与 tb 映射：`ref/002-pairwise-business-tb-mapping.md`
 - TradeBot 可视化/控制面调研：`ref/003-tradebot-visualization-control-plane.md`
 - PairArb / 配对交易外部代码架构调研：`ref/004-pairarb-industry-architecture-research.md`
+- 权威方法覆盖矩阵：`ref/005-authority-method-coverage.md`
 - Deploy 当前设计：`deploy/version-matrix.md`
 - 日志当前设计：`logging/`
 - SimVenue 当前设计：`simvenue/`
