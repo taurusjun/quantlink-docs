@@ -105,3 +105,45 @@ P5/P6   收尾 + 190 测试
 | R27 | "交易日"未定义（夜盘跨零点） | `010` §9.4 |
 
 测试补到 40 条并按第三轮意见加强（33 三单交错、34 幂等、35 cap 范围、36 dirty 生命周期）。
+
+## 8. 第四轮：全面评审后的修订（2026-12-08）
+
+全面评审（`design-review-5`，逐节覆盖）给出 9 项阻断 + 40 项非阻断。已修：
+
+| ID | 问题 | 落点 |
+|---|---|---|
+| B1 | 009/010 两套 `ExecutionEvent`（010 有 `quantity`、`Fill` 形状不同） | 010 §8.1 改为"以 009 为准、逐字段一致"；009 §9 补 `quantity`、`errorMessage` |
+| B2 | 启动等 READY 但 ORS 不发布 `SessionEvent`；线程模型写成自建 poll | 009 §3.1/§12、骨架 §16：改为"注册成功即启动"+ 回调在 `ors-sdk-poll` 线程 |
+| B3 | `pnl`/`px` 需要买卖双侧均价，`Position` 只有 `avgPrice` | 010 §5.5 增 `buyPrice/sellPrice/buyQty/sellQty/realizedAtFlat`；`DailySnapshot` 增四列；§9.3 公式按 `GetRealPnl` |
+| B4 | §5.3 硬校验与 §7.1 冲突；`cancel(id)` 构造不出 `OrsCancelRequest` | §5.3 改为 `qty <= |netQty|`；009 §8 改 `cancel(OrderRef)` |
+| B5 | `hedgeThreshold` 当裸数量 | §4.1/§6.2：`hedgeThresholdQty = hedgeThresholdLots * max(size,bidSize,askSize)` |
+| B6 | `OrderRouter.release` 没有安全时机 | 骨架 §8.3 删除 release（当日不释放） |
+| B7 | 把 RISK 平仓归因到 `CheckSquareoff`，但 PairArb 覆写 `MDCallBack` 后不可达 | §6.7/§7.1 改为"修正权威的不可达路径"，写明权威实际只置标志 |
+| B8 | `HEDGING` 写成"只发 leg B"，与 §6.1 冲突 | §7 改为**标记型子状态**，仍继续报价 |
+| B9 | 策略层校验 `validBids` 不可达（SDK 构造即抛） | §5.1 改为"结构校验归 SDK（P1），策略只做语义校验" |
+| N1/N2/N3 | 空操作归因错、漏 `-1` 阈值门、测试 26 与早退冲突 | §6.1、测试 26 |
+| N8/N9 | "`SetThresholds` 只在构造调用"错；`aggFlat` 影响说错 | §6.5 |
+| N13/N14 | `LEG2_REJECT` 未标偏离；反向单价写成"对手腿" | §7.1 |
+| N16 | `.prev` 无法用当天 hash 校验 | §9.5：`.prev` 仅人工取证 |
+| N17/N40/N41/N42/N44/N45 | 迁移例外、I4 符号、`FLAT` 带腿、orphan 去重、`TimerEvent`、§14 证据口径 | 各节 |
+| N18/N19 | SQL 键不全；`tbadmin` 行号与仓库名错 | §9.6/§9.7 |
+| N20/N21/N22 | 测试 16/24/26 与正文冲突 | §12 |
+| N23 | "崩溃恢复不在设计"与"检测并拒绝启动"矛盾 | §13 |
+| N24 | `onStart(DailySnapshot, SessionState)` 与 009 不一致 | §4.2 |
+| N28 | 工厂是否读文件未定义 | 骨架 §8.4：工厂只装配 |
+| N29/N30/N31/N32 | 不存在的 `onPosition`、orphan 口径不一、线程模型 | 骨架 §15/§16、009 §3.1 |
+| N35 | 未列出的 `ResponseType` 处置未定义 | §8.1：记录+告警+忽略，不 `FAILED` |
+| N36 | `clientId*1e6+count` 溢出 uint32 | 骨架 §10：每 client 配额 967,296 |
+| N37 | `reason` 不是 SDK 字段 | 009 §9/010 §8.1：`errorMessage` 由 `errorCode` 映射 |
+
+**仍待办（下一轮）**
+
+| ID | 项 | 为什么留着 |
+|---|---|---|
+| D1 | `quantAhead` 逐笔语义与 `updateType` 映射表 | 需要先确认 ORS 的 `updateType` 取值集合，属数据契约 |
+| D2 | 未实现 PnL 简化、峰值口径（N6/N7） | 影响 `max_pnl`，需与权威逐项对齐后再定 |
+| D3 | `mark()`/`updateQueue()` 的前后条件（N25） | 等 D1 定了才有意义 |
+| D4 | 费率来源（N26） | 依赖公司配置表字段名 |
+| D5 | `FactOutbox`/`Clock`/`OrderView`/三个 Policy 的签名（G1/G3） | 实施计划里补，不影响行为定义 |
+| D6 | fake venue 契约（N47） | 随 E2E 一起做 |
+| D7 | agent 三处解析器实测（S5） | 需 190/agent 环境 |
