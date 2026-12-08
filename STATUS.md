@@ -13,7 +13,7 @@
 - `quantlink-docs` 只保留 `设计/v1..v4`；调查文档已归入项目/legacy。
 - `quantlink-docs/设计/v4/` 新增 TradeBot 设计族：`007` 设计依据、`008` PairArb 权威行为研究、`009` 策略架构、`010` PairArb Java 设计；`ref/003` 控制面调研、`ref/004` 外部架构调研。
 - contract / ORS / SDK 三仓落地 UUIDv7 `eventId`：`OrsResponse.eventId`（`eb16d02`）、ORS `ensureEventId()` 仅空时生成（`a39d051`）、SDK 暴露 `validBids/validAsks` 与 `eventId`（`a36312b`）。
-- TradeBot 设计评审（2026-12-07，基准 `tb_origin`）完成：7 项阻断。`daily_init` 交接、`2day`、开平语义、费率四项已定并落地；R1–R5（对冲触发、`hedgeRepeat`、周期撤单、停止后反向平仓、报价触发源）已按权威修订 `010` §6/§7；剩余 P1–P6 见 revision plan。
+- TradeBot 设计评审（2026-12-07，基准 `tb_origin`）完成：7 项阻断。`daily_init` 交接、`2day`、开平语义、费率四项已定并落地；R1–R5 已按权威修订；第二轮评审又发现 R3 方向错误、R2/R4 夸大，并新增 11 处偏差，已修 R6–R16（四条对冲路径、IOC 不可撤、`NORMAL` 补敞口到 0、流控缺陷、收盘路径、`pnl` 口径、perYield 排除、启动敞口校验）。剩余 S1–S5（撤单退避、撤单拒绝补记、RMS 折半、恢复信号、agent 格式）与 P1–P6 见 revision plan。
 - `eventId` 生成一次/重发复用的契约测试补齐：ORS `src/infra/EventId.{h,cpp}` + `tests/unit/EventIdTest.cpp`（`ctp_event_id`），contract `OrsContractTest` 增加重发重编码、空值、超长三例；190 通过（ORS 20/20、contract 9/9）。
 - `quantlink-data` 纳入 `quantlink-deploy`：wheelhouse、venv、systemd units/timers、SQL migrations、`/opt/quantlink/data`。
 - 190 release：`contract-1.0.0_simvenue-0.2.5_fasttrade-0.2.0_ors-v4_aeron-1.54.0_20261130T141145Z`。

@@ -59,6 +59,12 @@ quantlink-fasttrade/docs/v4/2026-12-02-fasttrade-pairarb-skeleton-design.md  §1
   tbadmin_agent admin.cpp:3396,1722 / py/hft_manager.py:138
 ```
 
+## 第二轮评审（2026-12-08）
+
+- `design-review-3` 复审 R1–R5：R1/R5 方向成立，R2 行号全对，**R3 错误**（"周期开头撤主动单"对 CROSS 是空操作）、R2/R4 夸大；新发现 11 处偏差。
+- 已核实并修订 R6–R16：四条对冲路径（`SendOrder` 尾部无条件 `Hedge()` 是主路径）、IOC 不可撤、`NORMAL` 停止补敞口到 0、流控门 int 截断缺陷、收盘 3 分钟路径、`pnl` 复刻 `GetRealPnl`、`perYield` 排除、启动敞口校验、撤单状态集。
+- 仍未做：S1 撤单退避、S2 `m_fillOnCxlReject`、S3 `m_rmsQty` 折半、S4 `SIGUSR1/2` 对应控制事件、S5 agent 格式与回灌 runbook；P1–P6 平台能力。
+
 ## 未决问题
 
 - `2day` 的真实语义未确认（需 `tbadmin_agent`/原 owner），确认后把 §9.3 从 fail closed 升级为"相加并归一化"。

@@ -274,3 +274,23 @@
 影响：`010` §9 重写、§5.3/§5.5/§7.1/§8.2/§12/§13/§14 同步；`009` §7/§15；骨架 §14/§16/§18。剩余修订（对冲模型 R1–R5、平台能力 P1–P6）见 `设计/v4/plans/2026-12-07-tradebot-revision.md`。
 
 链接：`设计/v4/010-pairarb-strategy-java-design.md` §9、`设计/v4/plans/2026-12-07-tradebot-revision.md`、`quantlink-fasttrade/docs/v4/2026-12-02-fasttrade-pairarb-skeleton-design.md` §14
+
+---
+
+## 2026-12-08 — perYield 排除在范围外，pnl 列按 GetRealPnl 复刻
+
+状态：accepted（supersedes 2026-12-07「费率 4 口径 + perYield」中的 perYield 部分）
+
+背景：第二轮评审（基准 `tb_origin`）指出 `perYield` 不是"另一种费率口径"：它把成交金额按 `BondPrice(price, days)` 折算（`ExecutionStrategy.cpp:2003-2016`）、已实现符号翻转、未实现 PnL 走另一条公式（`:2130-2133`）。把它当费率开关实现，会算错债券类标的的全部 PnL。同时发现 `daily_init` 的 `pnl` 列不是 `realized - fees`：权威用 `ExtraStrategy::GetRealPnl()`（`ExtraStrategy.cpp:627-636`），**净仓为 0 时直接返回 0**。
+
+决定：
+
+1. 本设计只支持 `InstrumentSpec.perYield == false`；配置为 `true` 时启动失败，不半实现。
+2. 费用按非 perYield 口径：`(buyExchTx*buyValue + sellExchTx*sellValue)*multiplier + (buyExchContractTx*buyQty + sellExchContractTx*sellQty)`，买卖分别计。
+3. `daily_init.pnl = Carry.pnl + legA.snapshotRealized + legB.snapshotRealized`，其中 `snapshotRealized` 复刻 `GetRealPnl()`（空仓贡献 0、非空仓扣双边 perContract）。
+
+替代方案：完整实现 perYield（含 BondPrice 与符号翻转）。不在本设计范围，另立设计。
+
+影响：`010` §5.5、§9.3、§12 测试 32。债券/收益率标的的 TradeBot 支持需要单独设计，不能复用本节公式。
+
+链接：`设计/v4/010-pairarb-strategy-java-design.md` §5.5、§9.3、`设计/v4/plans/2026-12-07-tradebot-revision.md` §6

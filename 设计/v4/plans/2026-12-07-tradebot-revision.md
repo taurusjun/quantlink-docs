@@ -55,3 +55,31 @@ P5/P6   收尾 + 190 测试
 - `2day` 的真实语义（需 `tbadmin_agent`/原 owner 确认），确认后把 `010` §9.3 从 fail closed 升级为"相加并归一化"。
 - `tbadmin_agent` 是否允许增加"回灌前比对 meta"的保护（公司代码，暂不改，用 `AUDIT_PENDING` + runbook 约束）。
 - `FeeSchedule` 的 4 个费率来源（交易所/公司配置表字段名）需与 `quantlink-data` 或 ORS 配置对齐。
+
+## 6. 第三轮评审后的修订（2026-12-08）
+
+第二轮独立评审（`design-review-3`）指出 R1–R5 中 **R3 方向错误、R2/R4 描述夸大**，并新发现 11 处偏差。已核实并修订：
+
+| ID | 问题 | 权威依据 | 落点 |
+|---|---|---|---|
+| R6 | 漏了稳态主路径：`SendOrder` 尾部**无条件** `Hedge()` | `:407-408` | `010` §6.2 改为四条路径，路径 1 = 周期末无条件对冲（不经流控/check/阈值/10ms） |
+| R7 | "周期开头撤主动单"是**空操作**：`SendCancelOrder` 对 CROSS 直接 `return false` | `ExecutionStrategy.cpp:1767-1770` | `010` §6.1/§I12/测试 28 改为"撤单意图 + 实际无效 + 新系统不撤 IOC" |
+| R8 | `NORMAL` 停止默认被误降级为"不补敞口" | `:1036-1049`、`:529-567` | `010` §7.1 改为 `CANCEL -> HEDGE-to-zero -> SNAPSHOT` |
+| R9 | 流控门被当成真实 1 秒窗口 | `include/PairwiseArbStrategy.h:109`（`int` 截断）、`:628` | `010` §6.2 标明权威缺陷；新系统按 1s 语义实现并标注为修正 |
+| R10 | 早退/check 混淆 | `:756-775` | `010` §6.2：leg A 全成是 check 之前的早退；check = 任意 TRADE_CONFIRM 或 leg B CANCEL_CONFIRM |
+| R11 | 收盘 3 分钟路径写错（"准备对冲"） | `:982-1019` | `010` §6.3 改为"撤单 → 停报价留敞口 → 10 次后强制收尾 + 告警" |
+| R12 | `pnl` 列口径错 | `ExtraStrategy.cpp:627-636`（空仓返回 0） | `010` §9.3 改为复刻 `GetRealPnl()` |
+| R13 | `perYield` 被当成费率开关 | `:2003-2016`、`:2130-2133`（BondPrice/符号翻转） | `010` §5.5：`perYield=true` 启动失败，不在本设计范围 |
+| R14 | `STOPPED` 反向单描述混入推断 | `:476-511`（按单笔 Quantity、不记账、不写快照） | `010` §7.1 拆分"权威口径"与"设计新增" |
+| R15 | 启动即对冲无校验 | `:407-408` | `010` §9.2 增加 `BOOTSTRAPPING` 敞口校验 |
+| R16 | 撤单判据状态集错 | `:258`、`:269` | `010` §6.1 改为 {NEW_CONFIRM, MODIFY_CONFIRM, MODIFY_REJECT} |
+
+**仍未做（需决策/排期）**
+
+| ID | 项 | 处置 |
+|---|---|---|
+| S1 | `CANCELREQ_PAUSE` 撤单退避 | `010` §6.4 的"撤单超时重发"与权威相反，必须补抑制；否则撤单风暴推高 reject 计数 |
+| S2 | `m_fillOnCxlReject`（撤单拒绝 `Quantity==0` 按全成） | 默认关也要有开关与日志，否则该场景下账本与 ORS 永久分叉 |
+| S3 | `m_rmsQty` 折半重试 | RMS 限额拒绝后反复同量重试会打到 200 次停策略 |
+| S4 | `SIGUSR1/2`（恢复、重载阈值）对应 `ControlEvent` | `STOPPED` 目前是终态，止损后只能重启 |
+| S5 | `tbadmin_agent` 三个格式约束 + 回灌 runbook | 落 `010` §9.7 与部署文档，两个解析器分别测 |
