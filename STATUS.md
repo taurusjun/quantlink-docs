@@ -60,7 +60,7 @@
 
 ## 下一步
 
-0. `plans/2026-12-08-tradebot-implementation.md` 已出：M0–M6 六个里程碑，首个可交付是 M0 骨架。
+0. `plans/2026-12-08-tradebot-implementation.md`：M0 骨架已完成（`tradebot` 模块 + 21 测试，190 全绿）；下一步 M1 账本。
 
 1. 按 `设计/v4/plans/2026-12-07-tradebot-revision.md` 执行 P1–P6（SDK/ORS 平台能力）；R 系列与 S 系列已完成（2026-12-08）。
 2. 在 190/agent 环境验证 `daily_init` 两个解析器的兼容性（S5）。

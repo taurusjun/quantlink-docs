@@ -79,9 +79,13 @@ quantlink-fasttrade/
 
 每步都要"可运行 + 有测试"，不并行堆代码。
 
-### M0 骨架可启动（无策略逻辑）
+### M0 骨架可启动（无策略逻辑）— **已完成（2026-12-08）**
 
-产出：`TradeBotApp`、`BotConfig`、`ConfigRepository`、`AccessClient` 接线、`OrderRouter`、`StrategyRegistry`、空 `Strategy`。
+产出：`TradeBotApp`、`BotConfig`、`ConfigRepository`、`AccessLink`/`OrsAccessLink`、`OrderRouter`、`MarketDataRouter`、`StrategyRegistry`、`Strategy` SPI 与领域事件类型。
+
+实际交付：`quantlink-fasttrade/tradebot` 模块，21 个测试（`OrderRouterTest` 4、`StrategyRegistryTest` 3、`ConfigRepositoryTest` 5、`TradeBotAppTest` 9），190 全绿；全仓 30 个测试通过。
+
+说明：CLI 入口（`TradeBotMain`）随 M1 的首个真实工厂一起落——M0 阶段没有可实例化的策略，单独立一个只会注册空工厂。
 
 验收：
 
@@ -182,7 +186,7 @@ quantlink-fasttrade/
 
 | 里程碑 | 覆盖的验收号 | 层 |
 |---|---|---|
-| M0 | 44（配置门禁）、路由/orphan 基础、异常隔离 | U + C |
+| M0 ✅ | 44（配置门禁）、路由/orphan 基础、异常隔离 | U + C |
 | M1 | 1、2、3、4、5、6、7、24、32、33、34、37、41、42、43 | U（PnL/账本）+ C（事件适配） |
 | M2 | 8、9、10、11、12、29、38、39、40 | U（spread/深度价/偏斜/报价决策）+ I（报价循环） |
 | M3 | 13、14、15、16、25、26、27、28、30、31、35 | U（四路径判定）+ I（两腿链路） |
