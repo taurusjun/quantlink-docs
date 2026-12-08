@@ -404,6 +404,44 @@ SDK 通过 `com.quantlink.logging.QuantLinkLog.event()` 输出，只发 SLF4J，
 - 订单级字段（`side/offset/price/quantity/status`）由策略侧订单日志负责，access 层只记"发送结果"；
 - `order_id` 一律字符串，与 `公共字段复用表` 一致。
 
+## 8.3 TradeBot 事件（可还原现场）
+
+判定标准：**只看日志就能按时间轴重建"为什么发这一单、为什么没发、为什么停、停到了哪一步"**。因此每条事件都必须带 `strategy` 与业务 ID，`message` 只写短句。
+
+| event | type | level | 关键字段 | 还原什么 |
+|---|---|---|---|---|
+| `fasttrade.strategy.started` | system | info | `strategy` | 启动时刻与身份 |
+| `fasttrade.snapshot.applied` | system | info | `strategy`、`leg_a_net`、`leg_b_net` | 恢复了什么仓位 |
+| `fasttrade.order.quote_submitted` | order | info | `strategy`、`order_id`、`symbol`、`side`、`price`、`qty`、`disposition` | 每个报价的价与量、是否被拒 |
+| `fasttrade.order.quote_cancel` | order | info | 同上 | 撤了哪一单、什么价量 |
+| `fasttrade.order.hedge_submitted` | order | info | 同上 | 对冲单 |
+| `fasttrade.hedge.decision` | system | info | `strategy`、`exposure`、`side`、`price`、`qty`、`repeat`、`cycle_end` | 为什么对冲、当时的敞口与轮次 |
+| `fasttrade.risk.verdict` | system | warn | `strategy`、`verdict`、`spread_current`、`spread_effective`、`spread_ewma`、`reject_count`、`flow_control` | 风控为什么拦 |
+| `fasttrade.order.fill` | order | info | `strategy`、`leg`、`order_id`、`qty`、`price` | 成交事实 |
+| `fasttrade.order.orphan_fill` | order | warn | `strategy`、`order_id` | 无法归属的成交 |
+| `fasttrade.strategy.stop` | system | warn | `strategy`、`reason`、`leg_a_net`、`leg_b_net` | 停止原因与停止时仓位 |
+| `fasttrade.snapshot.written` | system | info | `strategy`、`seq`、`leg_a_net`、`leg_b_net`、`pnl`、`peak_pnl` | 交接写了什么 |
+| `fasttrade.snapshot.failed` | system | error | `strategy`、`stage` | 交接失败在哪一步 |
+
+Bot 级（`TradeBotApp`）：
+
+| event | type | level | 说明 |
+|---|---|---|---|
+| `fasttrade.tradebot.started` | system | info | `bot_id`、`strategy_count`、`trading_day` |
+| `fasttrade.tradebot.orphan_response` | system | warn | 未知 `clientOrderId` 的回报 |
+| `fasttrade.tradebot.unsupported_response` | system | warn | 未实现的回报类型，忽略 |
+| `fasttrade.tradebot.fill_without_event_id` | system | error | 缺幂等键，成交被丢弃 |
+| `fasttrade.tradebot.strategy_failed` | system | error | 策略异常隔离，附 `callback` |
+| `fasttrade.tradebot.session` | session | info | 会话状态 |
+| `fasttrade.tradebot.access_error` | system | error | SDK 错误透传 |
+
+规则：
+
+- **severity 有意义**：正常路径 info、降级但继续 warn、fail-closed error；不允许一律 error。
+- 事实（`Fact`）的 `kind` **就是 `event`**，不再统一成 `fasttrade.fact` + `kind` 字段——否则 Grafana 无法按事件过滤。
+- 事实在 `onTimer` 与 `onControl`（停止）后排空，避免停机丢尾部。
+- 恢复顺序：先 `strategy.started`/`snapshot.applied`，再逐条 `quote_submitted`/`fill`/`hedge_*`，最后 `strategy.stop`/`snapshot.written`，时间戳连续即为一条完整链路。
+
 ## 9. 非目标
 
 - 不修改订单状态机；
