@@ -67,6 +67,8 @@ M6 进展（2026-12-08）：按 `plans/2026-12-08-190-e2e-deployment.md` 在 190
 
 自包含构建/安装（2026-12-08）：`deploy.sh build` 在 190 上从零跑通（离线输入：`third_party/aeron-1.54.0.tar.gz` + `sbe-all-1.35.6.jar`），产出 `contract-1.0.0_simvenue-0.2.6_fasttrade-0.3.0_ors-v4_aeron-1.54.0_20261208T132826Z.tar.gz`；`deploy.sh install --with-observability` 已安装并切换 `/opt/quantlink/current`，安装后的 `fasttrade-tradebot --check` 通过，`quantlink-aeron` active，Grafana health `13.3.2`；**并用安装后的 `current` 二进制重跑 E2E：E1/E2/E3/E4/E6 全部 PASS**。
 
+SimNow 链路（2026-12-08 夜盘，交易日配置 `ors.cfg`）：CTP 登录、结算确认、行情均通（`ors.md.tick` 24043 条，`au2612`），但 **ORS 启动被 `instrument query timeout` 阻断**（`ors.startup.blocked`，P1，"no response within 10s"），未到 ready，客户端无法接入。已停止该实例。下一步需要把 ORS 的合约查询超时改成可配置（权威的 product-master 允许 300s）或改为非阻塞。
+
 可观测性（2026-12-08）：190 的 Vector/VictoriaLogs 容器此前处于停止状态，已拉起；`vector.toml` 的 fasttrade 采集从 `*-supervisor.log` 扩大到 `*.log`（覆盖 `tradebot.log`）。用真实事件验证通过：`event:fasttrade.tradebot.config_checked` 在 VictoriaLogs（`127.0.0.1:9428`）可查，字段 `service/instance/event/type/level/schema_version` 均正确解析。Grafana 服务已启动，配置端口 3001（3000 被 dietitian-api 占用），启动时在装插件。
 
 1. 按 `设计/v4/plans/2026-12-07-tradebot-revision.md` 执行 P1–P6（SDK/ORS 平台能力）；R 系列与 S 系列已完成（2026-12-08）。
