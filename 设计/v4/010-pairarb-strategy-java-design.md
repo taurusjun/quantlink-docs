@@ -176,7 +176,7 @@ void onAck(ClientOrderId id, UUID eventId, Instant at);
 void onCancelPending(ClientOrderId id, Instant at);
 FillOutcome onFill(Fill fill);
 void onCancelConfirmed(ClientOrderId id, Instant at);
-void onCancelRejected(ClientOrderId id, String reason, Instant at);
+void onCancelRejected(ClientOrderId id, long quantity, String reason, Instant at);
 void onRejected(ClientOrderId id, String reason, Instant at);
 void onExpired(ClientOrderId id, Instant at);
 void mark(MarketDataEvent market);
@@ -320,6 +320,7 @@ state
 cancelAttempts
 quantAhead
 quantBehind
+cancelRejectAt          // 最近一次撤单被拒的时刻；撤单退避用（§6.6）
 createdAt / updatedAt / terminalAt
 ```
 
@@ -381,6 +382,14 @@ FillOutcome onFill(Fill fill)
 ```
 
 `FillKey = eventId`（UUIDv7）。`eventId` 由 ORS 在创建执行事件时生成一次，同一事件重发必须复用同一个 UUIDv7；不能由策略或 SDK 重新生成。
+
+**唯一例外**：撤单拒绝按全成补记的成交（§6.6）由策略合成，没有 ORS eventId。该成交使用确定性 ID：
+
+```text
+eventId = UUIDv5(strategyId + ":" + clientOrderId + ":CXLREJ")
+```
+
+确定性保证同一撤单拒绝重发两次只会入账一次。这条例外必须写进实现评审，不能被当作"策略可以自己生成 eventId"的先例。
 
 `FillOutcome`：
 
@@ -870,41 +879,80 @@ ForceFlat(scope)           -> 可选：单腿/双腿强平（等价权威信号 
 
 规则：
 
-- `Stop` 进入 `EXITING`；`Resume` 只允许从 `STOPPED` 或 `HOLDING` 进入 `QUOTING`，**不重读 `daily_init`**，因为内存状态仍是最新的；`hedgeRepeat` 置 1（对齐 `HandleSquareON:1024`）。
-- `Resume` 必须把 meta 的 `dirty` 置真（§9.4）：快照已经被后续交易超越，下次启动必须人工确认，不能自动接着跑。
-- `ReloadThresholds` 只重算阈值，不动订单、仓位、Phase；参数非法则拒绝本次重载并告警，保留旧值。
+- `Stop` 进入 `EXITING`；`Resume` 只允许从 `STOPPED` 或 `HOLDING` 进入 `QUOTING`，**不重读 `daily_init`**，因为内存状态仍是最新的（权威 `HandleSquareON` 全链路无文件 IO）；`hedgeRepeat` 置 1（`PairwiseArbStrategy.cpp:1024`）。
+- `Resume` 必须**同步原子重写** meta，把 `dirty` 置真（§9.4）：快照已被后续交易超越，下次启动必须人工确认。只在内存里置位等于没有——崩溃就丢了。
+- `Resume` 还要处理四处权威不清的残留状态，本设计逐项定责：
+
+| 状态 | 权威 `HandleSquareON` | 本设计 |
+|---|---|---|
+| `m_aggFlat` | 不清 | 保留，除非配置 `resumeClearsAggFlat=true`。清掉会让所有被动单变成 CROSS 追价 |
+| `m_rmsQty` | 不清 | 保留（§6.7），`resetRmsCapOnResume` 默认 false |
+| `rejectCount` | 不清（`:441/:483` 的 200 阈值仍在） | 保留；`Resume` 前若已超阈值，先告警并回 `HOLDING`，避免恢复即停 |
+| 撤单退避槽位 | 不清 | **清**——退避是时间窗口语义，跨过停止没有意义 |
+
+- `ReloadThresholds` 的权威实现只重读 `model` 文件的数值（`TradeBotUtils.cpp:2382-2426`），**不重算派生阈值**（`SetThresholds` 只在构造时调用），文件打不开直接 `exit(1)`。本设计：
+  - 只重读数值，派生阈值（place/remove、库存偏斜）由策略自己重算；
+  - 失败时拒绝本次重载并告警，保留旧值，不 `exit`；
+  - 两者都是相对权威的修正，需标注。
 - `STOPPED` 不再是终态；但 `FAILED` 仍是终态，只能人工重启。
 
 ### 6.6 撤单退避与撤单拒绝
 
-**撤单退避**（权威 `ExecutionStrategy.cpp:1772-1778`）：
+**撤单退避**（权威 `ExecutionStrategy.cpp:1772-1781`）
+
+权威不是按订单记录，而是**单槽位**：
 
 ```text
-同一订单撤单被拒后，在 cancelReqPause 窗口内不再对该订单发撤单
-cancelReqPause 默认 0（不抑制），配置值按秒解析
+字段：m_lastCancelReqRejectSet(0/1)、m_lastCancelRejectOrderID、m_lastCancelRejectTime
+放行：set == 0
+  或  orderId != lastId
+  或  (orderId == lastId && set == 1 && now - lastTime > CANCELREQ_PAUSE)
+清槽：只有"同一单 + 超窗后重发"这条路径会置 set = 0（:1774-1777）
 ```
 
-- 状态存在 `Order.cancelBackoffUntil`，回 `ACKED`/`PARTIALLY_FILLED` 时写入；
-- 撤单超时重发（§6.4）必须先检查 `cancelBackoffUntil`，否则形成撤单风暴，reject 计数被推高到停策略；
-- 只对"同一订单"生效，不影响其他订单撤单。
+其他订单撤单**不清槽**，所以权威只能记住最后一单——第三个订单被拒后，第一单的抑制记录就丢了。
 
-**撤单拒绝按全成补记**（权威 `ExecutionStrategy.cpp:1880-1887`，开关 `m_fillOnCxlReject`，默认 false）：
+`CANCELREQ_PAUSE` 的单位是**毫秒**，不是秒：配置值 `atoi(value) * 1000000`（`TradeBotUtils.cpp:2878-2879`），而时钟是纳秒（`Watch.hpp:6` 的 `MINTIMEINCREMENT = 1000000000`）。配置写 `5` 等于 5ms。
+
+**本设计按订单记录**（`Order.cancelRejectAt`），这是对权威的**刻意偏离**：权威单槽位会丢掉更早订单的抑制记录，按单记录是它的严格超集，只补抑制、不放行。三条守卫必须同时成立：
 
 ```text
-收到 CancelRejected 且 response.quantity == 0：
-  fillOnCancelReject == true  -> 按该订单**剩余量**（order.qty - order.filledQty）
-                                 以订单价补一笔成交，并告警 "TRADE ON CANCEL REJECT"
-  false                       -> 保持 ACKED/PARTIALLY_FILLED，等对账
+1. 窗口从"收到 CancelRejected 的时刻"起算，且用严格 > 比较
+2. 订单已终态（FILLED/CANCELED/REJECTED/EXPIRED）不写退避
+3. EXITING 的 CANCEL 阶段豁免退避，但强制撤有限次（避免永不收敛）
 ```
 
-- 权威用的是订单总量 `m_Qty`；新系统用剩余量，避免"部分成交 + 撤单拒绝"时重复计仓（满足 I1）。这是刻意修正，需在测试里锁定。
-- 补记的成交必须走正常入账链路（`LegFillLedger` / `Position` / `PnlBook`），不能只改状态。
+其余语义照权威：
+
+```text
+时点：收到 CancelRejected 即写（权威在 ProcessCancelReject 开头无条件写三个字段 :1876-1878）
+      若订单已是 TRADED，权威整段跳过，连退避都不写
+抑制范围内：不发撤单、不改状态、不计数（守卫包住整个函数体）
+状态门：退避之外还要求 status ∈ {NEW_CONFIRM, MODIFY_CONFIRM, MODIFY_REJECT}
+       CANCEL_ORDER / TRADED / NEW_ORDER 无论退避如何都不可撤
+```
+
+**检查位置必须在 `cancel()` 网关里**，不是只在"撤单超时重发"处：权威的 `SendCancelOrder` 是唯一入口，所有撤单路径（含 `CancelAllUnTradeOrders`、`HandleSquareoff`）都受控。只检查超时重发会让 `§7.1` 的 `CANCEL` 阶段绕过退避，照样形成风暴。
+
+**撤单拒绝按全成补记**（权威 `ExecutionStrategy.cpp:1880-1887`，开关 `m_fillOnCxlReject`，默认 false）
+
+```text
+收到 CancelRejected 且 response.Quantity == 0：
+  开关开 -> 以订单价补一笔成交，告警 "TRADE ON CANCEL REJECT"
+  开关关 -> 保持可撤状态，等对账
+```
+
+- 权威用的是 `m_Qty`（下单总量）：部分成交只减 `m_openQty`、不减 `m_Qty`（`:1988`、`:1572`），所以按总量补记会**多计仓位**，并把 `m_openQty` 打成负数触发 `assert(0)`（`:2113`）。
+- 本设计用**剩余量** `order.qty - order.filledQty`，同时规避"重复计仓"和"负挂单量断言"。这是刻意修正，测试 34 锁定。
+- 落地前提两条：
+  1. `ExecutionEvent.CancelRejected` 必须带 `quantity`（§8.1）；
+  2. 合成成交需要**确定性 `eventId`**（§5.4 例外）：`UUIDv5(strategyId, clientOrderId, "CXLREJ")`，同一撤单拒绝重发两次只入账一次。
 
 ### 6.7 限额拒绝与数量折半
 
-权威 `ExecutionStrategy.cpp:1078-1091`：RMS 限额类拒绝会置 `aggFlat/onExit/onCancel/onFlat` 并把 `m_rmsQty` 折半，之后所有下单量被截断（`ExtraStrategy.cpp:604-606`）。
+权威 `ExecutionStrategy.cpp:1078-1091`：命中一组 RMS 错误码时，把 `m_rmsQty` 折半，之后**只有平仓单**的量被它截断（`:2437-2438`、`ExtraStrategy.cpp:604-606`）。
 
-限额类错误码（触发条件）：
+触发条件是与权威**同一个 `if`** 的六个错误码（不要扩大成"所有限额类"）：
 
 ```text
 E_RMS_ORDER_QTY_LIMIT_BREACHED
@@ -915,16 +963,34 @@ E_RMS_QUANTITY_PERORDER_IN_LOTS_FIRMLEVEL
 E_RMS_TOTAL_POSITION_IN_LOTS_FIRMLEVEL
 ```
 
+以下错误码**不在**该分支，不要混进来：`ORDER_FREQUENCY_LIMIT`、`TOTAL_ORDERS_PER_DAY_LIMIT`、`PER_TRADE_LIMIT`、各 `STOP_LOSS_BREACHED`、`MAX_CANCEL_CONFIRMS_LIMIT`、`NET_POSITION_IN_LOTS_FIRMLEVEL`。
+
 ```text
-首次触发：rmsQtyCap = max(1, |netQty|)
-再次触发：rmsQtyCap = (sendInLots) ? rmsQtyCap / 2
-                              : (rmsQtyCap / (2 * lotSize)) * lotSize
-所有下单量：qty = min(intendedQty, rmsQtyCap)
+首次：rmsQtyCap = |netQty|          （权威没有 max(1,·)；净仓为 0 时就是 0）
+再次：rmsQtyCap = sendInLots ? cap / 2
+                            : (cap / (2 * lotSize)) * lotSize    // 向下取整到整手
+截断：仅 FLAT 单：qty = min(|netQty|, rmsQtyCap)
+      报价量与 leg B 对冲量**不读** rmsQtyCap
 ```
 
-- 触发后进入 `EXITING(RISK)` 并**开启 FLATTEN**（权威此路径确实平仓，与 reject>200 路径不同）；
-- 只告警一次，避免刷屏；
-- `rmsQtyCap` 是策略状态，不放进 `RiskPolicy`（`RiskPolicy` 只做纯判断）。
+`0` 的双重语义必须写清：它既是"尚未设置"的哨兵（`ExtraStrategy.cpp:605`：`cap == 0 ? |netpos| : cap`），又是折半的合法结果。因此：
+
+- 权威在 `cap < 2 * lotSize` 时会折半到 0，下一次限额拒绝又复位到 `|netQty|`，形成"折半 / 复位"震荡；
+- 本设计**定为偏离**：折半下限取 `lotSize`（不小于一手），避免平仓量在 `|netQty|` 与 0 之间跳；日志区分"复位"与"折半"；
+- 运行期**从不清零**（权威只在构造时置 0，`:62`）。复位点只有两个：进程重启、或显式配置 `resetRmsCapOnResume`（默认 false）。
+
+触发后的实际动作（权威只置标志，不发单）：
+
+```text
+置 m_aggFlat / onExit / onCancel / onFlat（:1083-1087）
+  -> 停止报价
+  -> 平仓由 CheckSquareoff:2365 -> HandleSquareoff 完成，
+     平仓量 = min(|netPos|, rmsQtyCap)，**可能需要多轮才平完**
+  -> 若 leg B 被拒触发 ShouldFlat:689-716 -> Flat()，同样受 cap 截断
+告警只发一次（m_aggFlat == false 门控）；若 m_aggFlat 已被收盘/时限路径先置真，本次告警会被吞
+```
+
+本设计把这条路径映射为 `EXITING(RISK)` + `FLATTEN`，并明确"cap 绑定时不是一次性平完"：`FLATTEN` 要按 `min(|netQty|, cap)` 分批发，直到净仓归零或轮次耗尽；轮次耗尽 → `FAILED` + 告警。
 
 ## 7. 状态机
 
@@ -973,7 +1039,7 @@ enum StopReason {
 |---|---|---|---|---|
 | `NORMAL` | `CANCEL -> HEDGE-to-zero -> SNAPSHOT` | 无 | 权威 `HandleSquareoff:1036-1049`：`Exposure()==0 && !HasUnTradedOrder()` 才直接保存；否则置 `m_wating_stop` + 撤单，之后每笔成交后按 `Exposure()` 补到 0，归零才保存（`:529-567`） |
 | `SPREAD_AWAY` | `CANCEL -> SNAPSHOT` | 无 | 权威行为：撤单、保存、停策略；不平仓 |
-| `RISK` | `CANCEL -> SNAPSHOT` | `+ FLATTEN` | 分两种：reject>200 权威只置 `onFlat/onCancel` + `m_Active=false`，不撤单不保存（本设计补撤单+快照）；RMS 限额拒绝（§6.7）权威**确实平仓**，默认走 `FLATTEN` |
+| `RISK` | `CANCEL -> SNAPSHOT` | `+ FLATTEN` | 两条权威路径都置 `onFlat/onCancel`，都能经 `CheckSquareoff:2365 -> HandleSquareoff` 撤单+平仓（该函数无 `m_Active` 门）。差别只有两点：① reject>200 时 `m_Active=false`，不再报价/追平；② RMS 限额路径的平仓量被 `m_rmsQty` 截断，可能多轮才平完（§6.7） |
 | `LEG2_REJECT` | `CANCEL -> FLATTEN(leg A) -> SNAPSHOT` | 无 | 权威 `Flat()` 先撤两腿全部单、再按 `Exposure()` 平 leg A，且不等确认 |
 | `END_OF_DAY` | `CANCEL -> SNAPSHOT` | `+ HEDGE` | 权威 3 分钟路径（`:982-1019`）：撤全部未成交单；无挂单且净仓≠0 时 `m_Active=false` **停报价、留敞口**，累计 10 次后强制保存并告警 `strategy pos uneven`。没有"准备对冲" |
 
@@ -984,7 +1050,7 @@ enum StopReason {
 - `CANCEL` 阶段等两腿所有订单终态，超时 `FAILED`；
 - `HEDGE` 只处理残余方向敞口，不改变已配对 spread 的仓位；对冲单发完后等其终态；
 - `FLATTEN` 默认只在 `LEG2_REJECT` 使用（平 leg A）；`RISK` 路径需显式配置才平仓，`END_OF_DAY` 默认不对冲尾部敞口，避免把权威的"撤单保存"改成"主动吃价差"；
-- `FLAT` 单只是"请求把策略净仓打到 0"，开平仍由 ORS 按自身持仓判定（§5.3）。**不能要求"发单前 `qty == |netQty|` 且回报后必须归零"**：权威 `Flat()` 先撤两腿全部单再算 `Exposure()`，撤单是异步的，敞口里还含着在途对冲量，严格校验会在正常时序下误判 `FAILED`。正确做法是以回报后的净仓为准，未归零则有限重试，重试耗尽才 `FAILED`；
+- `FLAT` 单只是"请求把策略净仓打到 0"，开平仍由 ORS 按自身持仓判定（§5.3）。**不能要求"发单前 `qty == |netQty|` 且回报后必须归零"**：权威 `Flat()` 先撤两腿全部单再算 `Exposure()`，撤单异步，敞口里还含在途对冲量；且 RMS 限额路径的 `qty` 会被 `rmsQtyCap` 截断（§6.7）。正确约束是 `qty <= |netQty|`，以回报后的净仓为准，未归零则有限重试，重试耗尽才 `FAILED`；
 - `SNAPSHOT` 只在订单终态、仓位稳定后执行；
 - 快照失败重试有限次，仍失败 -> `FAILED`，不进入 `STOPPED`；
 - 停止不等撤单确认就写快照，视为错误；
@@ -1038,7 +1104,8 @@ sealed interface ExecutionEvent {
         public UUID eventId() { return fill.eventId(); }
     }
     record Canceled(ClientOrderId id, UUID eventId, Instant at) implements ExecutionEvent {}
-    record CancelRejected(ClientOrderId id, UUID eventId, long errorCode, String reason, Instant at) implements ExecutionEvent {}
+    record CancelRejected(ClientOrderId id, UUID eventId, long quantity,
+                          long errorCode, String reason, Instant at) implements ExecutionEvent {}
     record Rejected(ClientOrderId id, UUID eventId, long errorCode, String reason, Instant at) implements ExecutionEvent {}
     record Expired(ClientOrderId id, UUID eventId, Instant at) implements ExecutionEvent {}
 }
@@ -1206,11 +1273,14 @@ pnl          = Carry.pnl + legA.snapshotRealized + legB.snapshotRealized
 
 ```text
 1. 生成 S（快照文本，字节唯一）；H = sha256(S)；D+1 = 下一交易日
+   "交易日" = 交易所交易日，不是日历日：夜盘（21:00 起）属于次一交易日，
+   因此 D+1 取"当前 session 所属交易日的下一交易日"，跨越零点时不能按日历加一天
 2. 写 daily_init.<sid>.tmp，fsync(fd)
 3. 回读 tmp，按 header 解析并逐字段比对 S；不一致 -> 重试一次，仍失败 -> Failed(FILE_VERIFY)
 4. 把当前 daily_init.<sid> 复制/硬链为 .prev（尽力，失败不影响正确性；必须在替换前做）
 5. rename(tmp -> daily_init.<sid>)，fsync(dir)
-6. 写 daily_init.<sid>.meta.tmp（forTradingDay=D+1, seq=n+1, sha256=H, writtenAt），
+6. 写 daily_init.<sid>.meta.tmp
+   （forTradingDay=D+1, seq=n+1, sha256=H, writtenAt, consumedFor=null, dirty=false），
    fsync -> rename -> fsync(dir)
 7. auditAsync(snapshot) 交给 DB 审计通道
 ```
@@ -1222,6 +1292,9 @@ pnl          = Carry.pnl + legA.snapshotRealized + legB.snapshotRealized
 - `persist` 成功才允许进入 `STOPPED`；`Failed` 时策略停在 `EXITING`/`FAILED`，等重试或人工。
 - 重试策略：`FILE_WRITE`/`FILE_VERIFY` 退避重试，耗尽后 `FAILED` 并告警；不能因为"文件还在"就当成功。
 - 盘中崩溃不会写快照；下次启动靠 meta 的 `forTradingDay` 判定"漏了一天"，按 §9.5 拒绝自动启动。
+- `dirty` 的生命周期只有三处：`Resume` 时置真并**原子重写** meta；`persist` 写新快照时置 false；`--resign` 时置 false 并记审计。三处缺一，`dirty` 就会变成"要么无效、要么永久拦截"。
+- `consumedFor` 在 `persist` 时写 `null`（新快照尚未被任何交易日消费），在 `onStart` 成功应用后写当日。
+- `.prev` 每天只保留一份：同一天第三次停止会覆盖真正的"上一交易日快照"。如果需要多日回滚，另加按交易日命名的归档，不在本设计范围。
 
 meta 字段：
 
@@ -1246,7 +1319,7 @@ dirty          Resume 后置真：快照已被后续交易超越，下次启动�
 | `sha256(file) != meta.sha256` | 文件被覆盖或只写了一半 | fail closed + 告警，提示检查 `posdetail` 是否旧 |
 | `meta.forTradingDay != 今天` | 漏了一天：前一天没收尾，或盘中崩溃 | fail closed，人工确认 |
 | `meta.consumedFor == 今天` | 当天已经启动过（盘中重启） | 不自动启动，转人工对账 |
-| `meta.dirty == true` | 快照被 Resume 之后的交易超越 | fail closed，人工确认后重新生成快照或 `--resign` |
+| `meta.dirty == true` | 快照被 Resume 之后的交易超越 | fail closed；唯一出口是 `--resign`（清 `dirty` + 审计）。启动失败时没有运行中的策略，不存在"重新生成快照" |
 | 全部匹配 | 正常交接 | 启动，`onStart` 成功后回写 `consumedFor` |
 
 - 绝不自动用 DB 覆盖文件；只提供显式运维命令 `--restore-from-db`（需人工确认）。
@@ -1270,32 +1343,47 @@ auditAsync(snapshot):
 
 ### 9.7 tbadmin_agent 契约
 
-已核实的行为（`tbadmin_agent/admin.cpp:3396`、`:1722`、`py/hft_manager.py:138`）：
+已核实的行为：
 
 ```text
-部署/改参时，agent 把 posdetail 原文写成 daily_init.<sid>
-posdetail 与 daily_init 是同一段文本
+admin.cpp:1721-1723   ofstream 截断写 path + "/data/daily_init." + sid，内容就是 posdetail
+admin.cpp:3307        posdetail 先 trim 再补一个 "
+"
+PairwiseArbStrategy.cpp:1102-1133   文件与 DB 用同一个 ss.str()，因此字节一致
 ```
 
 因此：
 
 - 字段顺序和 header 不能改；
-- `posdetail` 按 `\n` split 必须 **≥ 3 段**（文本必须尾随换行），header 与数据行**列数严格相等**；`hft_manager.py:140-147` 用 `range(len(vec1))` 取 `vec2[i]`，数据行短于 header 会直接 IndexError；
 - 新系统不能把它当纯可视化读者；
 - DB 追平是防回灌的第一道闸：`posdetail` 与文件一致时，回灌是幂等的；
-- meta 的 hash 是第二道闸：`posdetail` 落后时回灌会让 `sha256(file) != meta.sha256`，启动被 §9.5 拦住，而不是拿旧仓位开跑；
-- `AUDIT_PENDING` 存在时，运维禁止部署/改参（写进 runbook），因为它意味着"现在回灌会冲掉好文件"。
+- meta 的 hash 是第二道闸：`posdetail` 落后时回灌会让 `sha256(file) != meta.sha256`，启动被 §9.5 拦住；
+- `AUDIT_PENDING` 存在时，运维禁止部署/改参，因为它意味着"现在回灌会冲掉好文件"。
+
+**三处解析器，约束各不相同**（不能只写一份）：
+
+| 位置 | 切分方式 | 约束 |
+|---|---|---|
+| `admin.cpp:3324-3344` | `split(posdetail,'\n')`，再 `split(trim(line),' ')` | 段数 ≥ 3（尾随换行必须存在）；header 与数据行**列数严格相等**；列分隔必须是**单个空格** |
+| `hft_manager.py:140-141` | `split('\n')` 后 `.split()`（任意空白） | 只需 ≥ 2 段；`range(len(vec1))` 取 `vec2[i]`，数据行**短于** header 直接 IndexError |
+| `hft_manager.py:225-226` | `.split(' ')`（字面单空格） | 双空格会产生空列、逐列错位，且不报错 |
+
+结论：写文件必须满足**最严**的那一份——尾随换行、列数相等、单空格分隔、且数据行不短于 header。
 
 **回灌 runbook**（部署/改参导致 `daily_init` 被旧 `posdetail` 覆盖时）：
 
 ```text
 1. 启动被 §9.5 拦住（sha256 失配），不要手工改 meta 绕过
-2. 确认哪个更新：比较 daily_init 的 mtime、.prev、posdetail 的更新时间
+2. 判据只能是内容哈希，不能用 mtime：
+      agent 回灌会把 mtime 刷成"现在"，但内容是旧的 -> 用 mtime 必然误判
+     比较 sha256(posdetail) 与 meta.sha256，以及 .prev 的哈希
 3. 二选一：
-   a) 文件更新（正常情况）：--restore-from-db 不用，改为
-      --resign <sid> 用当前文件重新生成 meta（保持 forTradingDay 不变）
-   b) DB 更新：--restore-from-db <sid> 用 posdetail 覆盖文件并重算 meta
-4. 两个命令都要求显式确认，且都必须写审计日志（谁、什么时候、选了什么）
+   a) 文件是新的（哈希 == meta.sha256，说明是 DB 旧）：
+      用 --resign <sid> 以当前文件重建 meta（forTradingDay 不变，dirty=false，记审计）
+   b) DB 是新的（sha256(posdetail) == meta.sha256，但文件不符）：
+      用 --restore-from-db <sid> 覆盖文件并重算 meta
+4. 否决条件：posdetail 为空或缺失时，禁止 --restore-from-db（会拿空文本覆盖好文件）
+5. 两个命令都要求显式确认，且必须写审计日志（谁、何时、选了什么、依据哪一份哈希）
 ```
 
 `--resign` 与 `--restore-from-db` 是仅有的两个手工入口，其余路径一律 fail closed。
@@ -1369,10 +1457,10 @@ posdetail 与 daily_init 是同一段文本
 30. `STOPPED` 后成交：按权威口径（回报 `Quantity`、对手 BBO ∓ `1*SLOP`）发反向单；设计新增的账本修正、修正快照、拒绝 `FAILED` 分别断言。
 31. 流控门：窗口内既不新增对冲，也不发平仓单（`ShouldFlat` 同样被拦）。
 32. `daily_init.pnl` 列：某腿净仓为 0 时该腿贡献 0（复刻 `GetRealPnl`），空仓日不清零当日已实现。
-33. 撤单退避：同一订单撤单被拒后，窗口内不再重发；窗口外可重发；其他订单不受影响。
-34. 撤单拒绝 `quantity == 0`：开关开时按**剩余量**在订单价补记成交并告警；开关关时保持 `ACKED`/`PARTIALLY_FILLED`。
-35. RMS 限额拒绝：`rmsQtyCap` 首次为 `|netQty|`、再次触发折半（按 `lotSize` 取整）；后续下单量被截断；进入 `EXITING(RISK)` 并平仓。
-36. `Resume`：`STOPPED -> QUOTING`，不重读 `daily_init`，`hedgeRepeat` 置 1，meta `dirty=true`；用 dirty 的 meta 启动必须 fail closed。
+33. 撤单退避（三单交错）：A 被拒 → B 被拒 → A 在窗口内重发被抑制；窗口外可重发；B 与 A 的退避互不覆盖（验证按单记录优于权威单槽位）。
+34. 撤单拒绝 `quantity == 0`：开关开时按**剩余量**在订单价补记并告警；**同一 `CancelRejected` 重发两次只入账一次**（确定性 eventId）；开关关时保持原状态。
+35. RMS 限额拒绝：`rmsQtyCap` 首次为 `|netQty|`、再次折半（按 `lotSize` 取整、下限一手）；**仅 `FLAT` 单被截断，报价与对冲量不变**；平仓分多轮，轮次耗尽才 `FAILED`。
+36. `Resume`：`STOPPED -> QUOTING`，不重读 `daily_init`，`hedgeRepeat` 置 1，meta `dirty=true` 且**原子落盘**；`persist` 后 `dirty=false` 可自动启动；`--resign` 清 `dirty` 并记审计。
 37. 未知 `clientOrderId` 成交进入 orphan，不更新仓位。
 38. `quantAhead` 初始化：挂单价等于盘口档价时取该档数量，否则为 0。
 39. 成交减少 `quantAhead`；delete/modify 按 ahead/behind 扣减；add 增加 `quantBehind`。
@@ -1392,7 +1480,7 @@ posdetail 与 daily_init 是同一段文本
 
 ## 14. 实现前必须验证
 
-1. `tbadmin_agent` 是否接受完整 header（含 `px1/px2/max_pnl/pnl`），以及字段顺序是否固定。**未验证**。必须用**两个解析器分别测**：`admin.cpp` 的 `split(posdetail,'\n')` 路径与 `hft_manager.py:140-147` 的 `range(len(vec1))` 路径；后者要求 header 与数据行列数严格相等、文本尾随换行。
+1. `tbadmin_agent` 是否接受完整 header（含 `px1/px2/max_pnl/pnl`），以及字段顺序是否固定。**未验证**。必须用**三处解析器分别测**：`admin.cpp:3324-3344`（段数≥3、列数相等、单空格）、`hft_manager.py:140-141`（`.split()`，数据行不得短于 header）、`hft_manager.py:225-226`（`.split(' ')`，双空格会静默错列）。
 2. ORS 是否能在事件创建时生成 UUID，并在重发时复用同一个 `eventId`；否则成交幂等不成立。**已实现并有测试**：生成逻辑收敛到 `src/infra/EventId.{h,cpp}`，`ensureEventIdString()` 只在字段为空时生成；`tests/unit/EventIdTest.cpp`（`ctp_event_id`）覆盖格式、生成一次、重发复制后不被覆盖、预置值不被覆盖。190 上 20/20 通过
 3. `daily_init` 没有交易日字段，部署链路如何保证文件属于当天。**已由 §9.4/§9.5 解决**：交易日归属移到 sidecar meta 的 `forTradingDay`，启动校验不匹配即 fail closed；剩余风险只在迁移首日——meta 尚不存在，需人工确认后写入。
 4. `FROZEN` / `MODIFY_*` 当前 ORS 是否真的不发；若会发，必须补状态或明确 fail closed。**未验证**
