@@ -80,6 +80,8 @@ ORSServer::ProcessRequest               ← Aeron poll 线程
 
 即：**新单进入 RMS 检查时，invokeSignal 调用了一个未注册（空）的 signal functor**，解引用空指针。同一轮 18 笔 `ors.order.rejected`，说明拒绝路径触发了这个信号。修复方向：`invokeSignal` 对未注册槽位判空（或补注册该信号），并加单测。
 
+**修复已验证**（2026-12-08 23:05）：根因是第三方 RMS 的 `signalcallback.h` —— `SIGNAL_INIT` 的数组未零初始化，且 `_INVOKE_SIGNAL_` 直接解引用槽位。修复为「零初始化 + 判空并打印 signal id」，重编重装后同一压测跑完：**ORS 存活、无 crash 文件**，supervisor log 出现 `rms: signal 0 has no registered handler`。`Signals` 枚举里 0 = `RMS_ERROR`，即 ORS 未注册错误回调；当前以"跳过 + 记录"降级，后续可补注册把拒绝原因写进结构化日志。同一轮 33 笔 submitted / 30 笔 rejected（激进报价被 RMS 拒，属预期）。
+
 **早期记录（保留）**：**ORS 崩溃（2026-12-08 22:00:39）**：下单/撤单跑完后 ORS 段错误退出（supervisor 记录 `Segmentation fault (core dumped)`，退出码 139），崩溃前日志无 ERROR/WARN，系统未开启 core 收集，暂无可用的 backtrace。这是继续验证"成交→对冲"的阻塞项。日志现状评估：够还原"何时崩、崩前有哪些委托"，**不够定位崩溃点**（无 signal handler、无 core、无最后报文上下文、无心跳）——补齐建议见 `plans/2026-12-08-ors-crash-observability.md`。
 
 **委托路径已验证**（2026-12-08 夜盘）：发现并修复配置缺陷——`ors.cfg` 用的是单数 `INSTRUMENT`，而代码只读复数 `INSTRUMENTS`，导致白名单为空、ORS 订阅全市场（817 条 subscribe_response）。改为 `INSTRUMENTS = ag2612,ag2706` 后订阅降到 2 条。随后 TradeBot 两腿对 ORS 运行：客户端 12 笔 `quote_submitted`/10 笔 `quote_cancel`，ORS 侧 11 笔 `order.submitted`/11 笔 `accepted`/9 笔 `canceled`——**真实 CTP 委托与撤单链路打通**。无成交属预期（被动报价 45 秒内未被吃）。
