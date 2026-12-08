@@ -134,9 +134,13 @@ quantlink-fasttrade/
 - `SPREAD_AWAY` 不补敞口；`END_OF_DAY` 停报价留敞口；
 - 流控期不新增对冲且不发平仓单。
 
-### M4 停止与交接
+### M4 停止与交接 — **纯逻辑部分已完成（2026-12-08）**
 
-产出：`Phase`/`StopStage`、`StateSnapshotStore`、`SnapshotMeta`、`DailyInitProvider`、`--resign`/`--restore-from-db`。
+产出（`tradebot/snapshot`）：`DailySnapshot`、`DailyInitFormat`（11 列 header、单空格、`2day=0`、`pnl = carry + 两腿 GetRealPnl`）、`SnapshotMeta`、`SnapshotResult`、`StateSnapshotStore`（tmp+fsync → 回读校验 → `.prev` → 原子替换 → meta；`markDirty`/`resign`/`markConsumed`/`audit` 标记）、`InitFailure`（8 种原因）、`DailyInitProvider`（启动六种拒绝条件）、`AuditChannel` 接口。
+
+实际交付：17 个测试（`DailyInitFormatTest` 4、`StateSnapshotStoreTest` 5、`DailyInitProviderTest` 8），190 全绿；`tradebot` 120。
+
+**未完成（等 P6/部署）**：`--restore-from-db` 的 DB 通道实现、`Phase` 停止收敛编排（策略侧）、`tbadmin_agent` 三处解析器实测。这些是 M4 的收尾门禁，不阻塞纯逻辑验收。
 
 验收：17、18、19、20、21、22、23、32、36、37、40、41、42、43、44。
 
@@ -204,7 +208,7 @@ quantlink-fasttrade/
 | M1 ✅ | 1、2、3、4、5、6、7、24、32、33、34、37、41、42、43 | U（PnL/账本）+ C（事件适配） |
 | M2 ✅ | 8、9、10、11、12、29、38、39、40 | U（spread/深度价/偏斜/报价决策）+ I（报价循环） |
 | M3 ✅ | 13、14、15、16、25、26、27、28、30、31、35 | U（四路径判定）+ I（两腿链路） |
-| M4 | 17、18、19、20、21、22、23、36 | U（写入协议/矩阵）+ I（断电点模拟） |
+| M4 ◐ | 17、18、19、20、21、22、23、36（纯逻辑部分已完成；DB 通道与 agent 实测待补） | U（写入协议/矩阵）+ I（断电点模拟） |
 | M5 ✅ | 多策略隔离、FactOutbox 丢包计数、健康聚合 | C + I |
 | M6 | 见 §6.2 的 E1–E6 | E |
 
