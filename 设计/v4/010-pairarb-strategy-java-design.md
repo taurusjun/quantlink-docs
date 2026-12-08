@@ -211,8 +211,10 @@ com.quantlink.ors.sdk.MarketDataEvent
 ```text
 symbol
 sequence
+reportSequence
 exchangeTimestamp / localTimestamp
 validBids / validAsks
+updateType（当前 ORS 不填充，见 §6.1.2）
 
 bids: List<PriceLevel>
 asks: List<PriceLevel>
@@ -698,6 +700,10 @@ q < 0:
 - 行情无效或 `Phase != QUOTING` 时不新增 leg A 报价。
 
 ### 6.1.2 队列位置与 invisible book
+
+**`updateType` 当前不可用**：权威的 `MDUPDTYPE_*` 是 ASCII 字面量（`'A'` add、`'M'` modify、`'D'` delete、`'X'` trade、`'I'` trade info、`'T'` implied、`'N'` none），但新 ORS 的 `MDHandler` 只透传 SHM 结构里的 `m_updateType`（`quantlink-ors/src/marketdata/MDHandler.cpp:49-75`），`MdSpi` 从不给它赋值（`MdSpi.cpp:330-341` 只填价格/量/时间戳），契约字段因此是 0，不是上述字符。
+
+所以四类判定**只能靠前后盘口差分推断**；`updateType` 仅作为未来的可选提示：若 ORS 将来填充，`'X'/'T'` 判 trade、`'D'` 判 delete、`'A'` 判 add、`'M'` 判 modify。
 
 每笔 leg A quote 订单维护：
 
