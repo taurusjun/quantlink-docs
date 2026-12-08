@@ -147,9 +147,13 @@ quantlink-fasttrade/
 
 **前置**：P6（agent 三处解析器 round-trip）必须在 M4 联调前完成。
 
-### M5 多策略与旁路
+### M5 多策略与旁路 — **已完成（2026-12-08）**
 
-产出：`StrategyFactory` 注册、`FactOutbox`、`BotHealth`、日志事件表施工。
+产出（`tradebot/facts`、`tradebot/health`）：`Fact`、`FactOutbox`（有界、非阻塞、满即丢并计数）、`BotHealth`（策略健康 + orphan/dropped/fact 计数 + `degraded()`）。
+
+接线：`TradeBotApp` 在策略失败、orphan 回报、缺 `eventId` 的成交三处 `emit` 事实；`onTimer` 把事实排空到共享日志信封（事件名 `fasttrade.fact`）；`botHealth()` 暴露聚合视图。
+
+实际交付：10 个测试（`FactOutboxTest` 3、`BotHealthTest` 4、`MultiStrategyTest` 3），190 全绿；`tradebot` 103。
 
 验收：
 
@@ -201,7 +205,7 @@ quantlink-fasttrade/
 | M2 ✅ | 8、9、10、11、12、29、38、39、40 | U（spread/深度价/偏斜/报价决策）+ I（报价循环） |
 | M3 ✅ | 13、14、15、16、25、26、27、28、30、31、35 | U（四路径判定）+ I（两腿链路） |
 | M4 | 17、18、19、20、21、22、23、36 | U（写入协议/矩阵）+ I（断电点模拟） |
-| M5 | 多策略隔离、FactOutbox 丢包计数、健康聚合 | C + I |
+| M5 ✅ | 多策略隔离、FactOutbox 丢包计数、健康聚合 | C + I |
 | M6 | 见 §6.2 的 E1–E6 | E |
 
 规则：
