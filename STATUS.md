@@ -60,7 +60,10 @@
 
 ## 下一步
 
-0. `plans/2026-12-08-tradebot-implementation.md`：`tradebot` 已完成 M0–M5、M4 交接纯逻辑与 PairArb 编排层，并产出可执行 distribution（127 测试，190 全绿；`--check` 在 190 通过）。日志按 quantlink-java-logging 规范重做（事件名即 event、severity 分层、报价/成交/对冲/停止/快照字段齐全，可从日志还原现场；事件表见 `logging/non-order-log-design.md` §8.3）。剩余：M6 真实 ORS+SimVenue 链路、M4 的 DB 审计通道与 P6（agent 解析器实测）。
+0. `plans/2026-12-08-tradebot-implementation.md`：`tradebot` 已完成 M0–M5、M4 交接纯逻辑与 PairArb 编排层，并产出可执行 distribution（127 测试，190 全绿；`--check` 在 190 通过）。日志按 quantlink-java-logging 规范重做（事件名即 event、severity 分层、报价/成交/对冲/停止/快照字段齐全，可从日志还原现场；事件表见 `logging/non-order-log-design.md` §8.3）。剩余：M6 真实链路、M4 的 DB 审计通道与 P6。
+
+M6 进展（2026-12-08）：按 `plans/2026-12-08-190-e2e-deployment.md` 在 190 起隔离环境（streamBase 19000）跑通"启动→注册→行情→报价"。E2E 期间发现并修复 6 个真实缺陷：distribution 缺 `--add-opens`、首次部署无 bootstrap、**策略发单未注册 `OrderRouter` 归属导致全部回报成 orphan**、重复撤单抛异常、SimVenue 行情流不跟随 `streamBase`、日志线程丢 `service/instance`。
+**E1 尚未通过**：SimVenue 只生成行情、不生成对手方订单流，被动报价没有对手盘，因此不会成交。下一步需在 SimVenue 增加"公开成交流"（行情跳动时吃掉挂单），或改用 ORS+SimNow 7x24 真实链路验证 E1。
 
 1. 按 `设计/v4/plans/2026-12-07-tradebot-revision.md` 执行 P1–P6（SDK/ORS 平台能力）；R 系列与 S 系列已完成（2026-12-08）。
 2. 在 190/agent 环境验证 `daily_init` 两个解析器的兼容性（S5）。
