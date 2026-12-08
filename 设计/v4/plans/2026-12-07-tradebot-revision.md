@@ -194,3 +194,26 @@ error: malformed response frame dropped（onResponse）
 | 回撤 | `max - net`（正），阈值只告警 | 同 | 补"只告警"与腿级符号差异 |
 
 结论：简化版在**陡峭盘口**和**部分平仓**两种情形下会高估 PnL；`max_pnl` 因而偏高，次日回撤基准失真。
+
+## 12. 剩余项与权威的逐项对比（2026-12-08）
+
+| 项 | 权威对应物 | 结论 | 处置 |
+|---|---|---|---|
+| **D3** `quantAhead` 逐笔细节 | `SetQuantAhead`（`ExecutionStrategy.cpp:700-766`）：依赖 `m_newPrice/m_newQuant/m_oldQuant` 与 `MDUPDTYPE_TRADE/DELETE/MODIFY/ADD` | CTP 是快照、两套 ORS 都把 `updateType` 写成 `'O'`/0，且 PairArb 覆写 `MDCallBack` 不调基类 → 权威这条在 CTP 上是**死代码** | 已在 `010` §6.1.2 标注"设计新增"；保留 clamp 与按价位匹配两处修正 |
+| **D4** `mark()`/`updateQueue()` | `ExtraStrategy::Update:505-515`：bid/ask[0] 变化即 `CalculatePNL()`；`USE_AHEAD_PERCENT` 时才 `SetQuantAhead` | 权威没有独立方法名，但语义可一一对应 | 已在 `010` §4.3 定义两方法的触发条件与副作用边界 |
+| **D5** 费率配置来源 | "交易费用文件" CSV，按合约匹配，列 `[2..5]`，未命中 `exit(1)`（`TradeBotUtils.cpp:2460-2540`） | 权威有明确来源，我们之前只写"需对齐" | 已在 `010` §5.5 写明同一文件与列序；未命中降级为单策略 `FAILED` |
+| **D6** `FactOutbox`/`Clock`/`OrderView`/三个 Policy | 权威分别用 `TBLOG`+`SendMonitorStrat*`、`Watch::GetCurrentTime`、`OrderStats` map、策略内联代码 | **无对等抽象**，是我们自己的分层 | 标注为设计新增，不要求逐行对齐；语义映射见下表 |
+| **D7** fake venue 契约 | 权威用**进程内** `ExchSim`（`m_interactionMode==SIMULATION → m_exchSim->SendRequest`），同步、确定 | 我们是独立 SimVenue 走 Aeron，异步 | E2E 断言必须异步感知；单测优先用进程内 fake transport，不假装确定时延 |
+| **P3** `SessionEvent` 生产者 | 权威**没有客户端会话门禁**：TradeBot 直接写 SHM，ORS 未就绪时用 `E_ORS_NOT_CONFIRMED`/`E_ORS_UNKNOWN_TRADING_SESSION` 拒单（`errorcodes.h:19-27`） | 我们的 READY gate 是新增；已改为"注册成功即启动" | P3 降级为**可选增强**（仅用于断开/降级检测），不是对齐权威的必要项 |
+| **P6** agent 三处解析器 | 权威自己读 `LoadMatrix2`（`PairwiseArbStrategy.cpp:170-202`）：单空格切分，**按数据行的 TokenCount 遍历**，数据行短于 header 会漏键、长于 header 会越界读 `mx_header` | 三个消费者约束一致：单空格、列数相等、尾随换行 | 写入侧已按最严约束实现；三处 round-trip 仍需 190/agent 实测 |
+
+### D6 的语义映射
+
+| 我们的抽象 | 权威对应 | 说明 |
+|---|---|---|
+| `FactOutbox` | `TBLOG` + `SendMonitorStratPos/Detail/Status` | 权威是**尽力而为**的文本/监控；我们没有对等可靠性要求，队列满可丢 |
+| `Clock` | `Watch::GetUniqueInstance()->GetCurrentTime()` | 同一时钟源（纳秒） |
+| `OrderView` | `OrderStats`（`m_ordMap`/`m_totalOrderMap`） | 只读视图，权威可变，我们包级私有 |
+| `QuotePolicy`/`HedgePolicy`/`RiskPolicy` | 策略内联代码（`SendOrder`/`ShouldHedge`/`Flat`） | 纯判断，不持有状态 |
+
+**结论**：D3/D4/D5 已按权威落文档；D6 是自研分层、无对等物；D7 与权威的**同步 in-process 模拟**不同，测试策略要相应调整；P3 不再是必要项；P6 只剩环境实测。

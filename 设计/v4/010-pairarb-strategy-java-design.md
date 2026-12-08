@@ -186,6 +186,15 @@ int openCount(OrderPurpose purpose, Side side);
 boolean allTerminal();
 ```
 
+`mark(MarketDataEvent)` 与 `updateQueue(MarketDataEvent)` 的语义（对应权威 `ExtraStrategy::Update:505-515`）：
+
+| 方法 | 触发条件 | 作用 | 不做什么 |
+|---|---|---|---|
+| `mark(market)` | 该腿 `bidPx[0]` 或 `askPx[0]` 变化 | 重算该腿未实现 PnL（§5.5 的估值公式） | 不改订单状态、不碰队列位置 |
+| `updateQueue(market)` | 仅 leg A tick，且本策略在该价位有挂单 | 更新 `quantAhead/quantBehind`（§6.1.2） | 不改 PnL、不触发下单 |
+
+每次回调先 `mark` 再判断报价，顺序与权威"价格变了就重算 PnL"一致。
+
 `recordSubmit` 只创建本地 `SUBMITTING` 订单，不发单；同时初始化 `quantAhead/quantBehind`：
 
 ```text
@@ -525,6 +534,7 @@ legNet = gross - totalFee
 - **费用分两层**：`feeThisTrade` 减在 `unrealized` 里，`totalFee` 减在 `legNet` 上；两者不能重复扣。
 - **净仓为 0 时**：`qty = 0`、`feeThisTrade = 0`、未实现为 0，所以 `legNet == realizedAtFlat - totalFee`，与权威一致。
 - 开仓也计费；买卖费率分别计。
+- **费率来源**：权威从"交易费用文件"（CSV）按合约读取（`TradeBotUtils.cpp:2460-2540`），列为 `[2] buyExchTx、[3] sellExchTx、[4] buyExchContractTx、[5] sellExchContractTx`，匹配键是 `instrument`（或 `exchange + type`，期权再带 `baseName`）。本设计沿用同一文件与列序，找不到对应行时**策略启动失败**（权威是 `exit(1)`，我们降级为单策略 FAILED）。
 
 ### 5.6 策略级 Carry
 
@@ -722,6 +732,8 @@ q < 0:
 - 行情无效或 `Phase != QUOTING` 时不新增 leg A 报价。
 
 ### 6.1.2 队列位置与 invisible book
+
+**这一节是设计新增，不是权威的移植**。权威的 `SetQuantAhead`（`ExecutionStrategy.cpp:700-766`）依赖**逐笔增量**字段 `m_newPrice/m_newQuant/m_oldQuant` 与 `MDUPDTYPE_TRADE/DELETE/MODIFY/ADD`，而 CTP 只给快照（两套 ORS 都把 `updateType` 写成 `'O'` 或 0），所以它在 CTP 上实际是空操作；`PairwiseArbStrategy` 又覆写了 `MDCallBack`、不调基类，策略侧更是走不到。我们把 `quantAhead` 改成差分推断后，它是**新的估算机制**，受 `useInvisibleBook` 开关保护。
 
 **`updateType` 在 CTP 路径上不可用（两套 ORS 都已核对）**：
 
