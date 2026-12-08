@@ -67,7 +67,20 @@ M6 进展（2026-12-08）：按 `plans/2026-12-08-190-e2e-deployment.md` 在 190
 
 自包含构建/安装（2026-12-08）：`deploy.sh build` 在 190 上从零跑通（离线输入：`third_party/aeron-1.54.0.tar.gz` + `sbe-all-1.35.6.jar`），产出 `contract-1.0.0_simvenue-0.2.6_fasttrade-0.3.0_ors-v4_aeron-1.54.0_20261208T132826Z.tar.gz`；`deploy.sh install --with-observability` 已安装并切换 `/opt/quantlink/current`，安装后的 `fasttrade-tradebot --check` 通过，`quantlink-aeron` active，Grafana health `13.3.2`；**并用安装后的 `current` 二进制重跑 E2E：E1/E2/E3/E4/E6 全部 PASS**。
 
-SimNow 链路（2026-12-08 夜盘，交易日配置 `ors.cfg`）：CTP 登录、结算确认、行情均通（`ors.md.tick` 24043 条，`au2612`），但 **ORS 启动被 `instrument query timeout` 阻断**（`ors.startup.blocked`，P1，"no response within 10s"），未到 ready，客户端无法接入。已停止该实例。已修：`INSTRUMENT_QUERY_TIMEOUT_MS` 可配置，默认 300000（`quantlink-ors df7568c`），重编重装后夜盘复验——`ors.startup.blocked` 为 0，合约定义 550+ 条、`ors.startup.position_ready`、`ors.startup.orders_flat`、`ors.md.tick` 均出现；TradeBot 以 `au2612` 注册成功（ORS 侧 `ors.client.register`、客户端 `ors.session.registered`）。**ORS 崩溃（2026-12-08 22:00:39）**：下单/撤单跑完后 ORS 段错误退出（supervisor 记录 `Segmentation fault (core dumped)`，退出码 139），崩溃前日志无 ERROR/WARN，系统未开启 core 收集，暂无可用的 backtrace。这是继续验证"成交→对冲"的阻塞项。日志现状评估：够还原"何时崩、崩前有哪些委托"，**不够定位崩溃点**（无 signal handler、无 core、无最后报文上下文、无心跳）——补齐建议见 `plans/2026-12-08-ors-crash-observability.md`。
+SimNow 链路（2026-12-08 夜盘，交易日配置 `ors.cfg`）：CTP 登录、结算确认、行情均通（`ors.md.tick` 24043 条，`au2612`），但 **ORS 启动被 `instrument query timeout` 阻断**（`ors.startup.blocked`，P1，"no response within 10s"），未到 ready，客户端无法接入。已停止该实例。已修：`INSTRUMENT_QUERY_TIMEOUT_MS` 可配置，默认 300000（`quantlink-ors df7568c`），重编重装后夜盘复验——`ors.startup.blocked` 为 0，合约定义 550+ 条、`ors.startup.position_ready`、`ors.startup.orders_flat`、`ors.md.tick` 均出现；TradeBot 以 `au2612` 注册成功（ORS 侧 `ors.client.register`、客户端 `ors.session.registered`）。**ORS 崩溃已定位到调用栈**（2026-12-08 22:34，复现并抓到 crash 文件）：
+
+```text
+signal=11 fault_addr=24(0x18) si_code=1
+FunctorBase<...>::operator()            ← 被调用的 functor 为空/未注册
+RmsImpl::invokeSignal(...)
+RmsImpl::executeNewOrderChecks<...>(RequestMsg const&)
+OrderService::sendNewOrder
+ORSServer::ProcessRequest               ← Aeron poll 线程
+```
+
+即：**新单进入 RMS 检查时，invokeSignal 调用了一个未注册（空）的 signal functor**，解引用空指针。同一轮 18 笔 `ors.order.rejected`，说明拒绝路径触发了这个信号。修复方向：`invokeSignal` 对未注册槽位判空（或补注册该信号），并加单测。
+
+**早期记录（保留）**：**ORS 崩溃（2026-12-08 22:00:39）**：下单/撤单跑完后 ORS 段错误退出（supervisor 记录 `Segmentation fault (core dumped)`，退出码 139），崩溃前日志无 ERROR/WARN，系统未开启 core 收集，暂无可用的 backtrace。这是继续验证"成交→对冲"的阻塞项。日志现状评估：够还原"何时崩、崩前有哪些委托"，**不够定位崩溃点**（无 signal handler、无 core、无最后报文上下文、无心跳）——补齐建议见 `plans/2026-12-08-ors-crash-observability.md`。
 
 **委托路径已验证**（2026-12-08 夜盘）：发现并修复配置缺陷——`ors.cfg` 用的是单数 `INSTRUMENT`，而代码只读复数 `INSTRUMENTS`，导致白名单为空、ORS 订阅全市场（817 条 subscribe_response）。改为 `INSTRUMENTS = ag2612,ag2706` 后订阅降到 2 条。随后 TradeBot 两腿对 ORS 运行：客户端 12 笔 `quote_submitted`/10 笔 `quote_cancel`，ORS 侧 11 笔 `order.submitted`/11 笔 `accepted`/9 笔 `canceled`——**真实 CTP 委托与撤单链路打通**。无成交属预期（被动报价 45 秒内未被吃）。
 
