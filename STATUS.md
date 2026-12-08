@@ -60,7 +60,7 @@
 
 ## 下一步
 
-0. `plans/2026-12-08-tradebot-implementation.md`：M0 骨架、M1 账本、M2 报价、M3 对冲与风控、M5 旁路、M4 交接纯逻辑已完成（`tradebot` 120 测试，190 全绿）；M4 收尾需 P6（agent 解析器实测）与 DB 审计通道。
+0. `plans/2026-12-08-tradebot-implementation.md`：`tradebot` 已完成 M0 骨架、M1 账本、M2 报价、M3 对冲与风控、M5 旁路、M4 交接纯逻辑，并加上 `PairArbStrategy` 编排层（124 测试，190 全绿）；M4 收尾需 P6（agent 解析器实测）与 DB 审计通道。
 
 1. 按 `设计/v4/plans/2026-12-07-tradebot-revision.md` 执行 P1–P6（SDK/ORS 平台能力）；R 系列与 S 系列已完成（2026-12-08）。
 2. 在 190/agent 环境验证 `daily_init` 两个解析器的兼容性（S5）。

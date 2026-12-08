@@ -272,3 +272,20 @@ M6  190 E2E       中（环境与脚本）
 - PairArb：两腿成交、对冲、停止、交接全链路可跑；
 - 测试：010 §12 的 44 条全覆盖，190 记录在案；
 - 文档：矩阵 `ref/005` 中本设计覆盖的行逐条有实现位置（类名）。
+
+## 15. 编排层清单（2026-12-08）
+
+M0–M5 交付的是可独立测试的部件；`PairArbStrategy` 把它们接到 `Strategy` SPI 上。
+
+| 文件 | 职责 |
+|---|---|
+| `pairarb/PairArbConfig` | 从 `BotConfig.StrategyConfig` 解析全部参数 |
+| `pairarb/PairArbStrategy` | 报价周期、成交入账、对冲、风控判定、停止收敛、快照 |
+| `pairarb/PairArbStrategyFactory` | `pairwise-arb` 类型 |
+| `execution/OrderGateway` | 窄下单端口（`AccessLink` 实现它） |
+| `strategy/StrategyStartContext.Ports` | gateway + facts + clock + snapshots |
+| `leg/Position.restore` / `LegLedger.restore` | 从 `daily_init` 恢复净仓与价格 |
+
+实测：4 个编排测试（报价、成交触发对冲、停止后写快照、Resume 置 dirty），`tradebot` 124 测试全绿。
+
+**实现中发现并修正的设计偏差**：深度价必须取 **leg B** 的盘口（权威 `vwap_bid/vwap_ask` 用 `m_secondinstru`，`:1314-1339`），`010` §6.1 原文没写清"哪条腿"，按 leg A 实现会让买卖两侧永远不同时成立。

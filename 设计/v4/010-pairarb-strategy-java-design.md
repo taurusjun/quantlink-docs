@@ -607,6 +607,8 @@ leg B 不被动报价。leg B 只在对冲时发 `LIMIT + OrderDuration.IOC`。
 
 **整段的门**：第 4–7 步都在 `bidPlace/bidRemove/askPlace/askRemove != -1` 之内（`:247`）。四个派生阈值任一为 -1 表示该策略未配置报价，整段跳过——**包括周期末的 `Hedge()`**。所以"周期末无条件对冲"的准确表述是"未被禁用、且未被零价早退的周期"。
 
+深度价**取自 leg B**（权威 `calculate_vwap_px()` 里 `vwap_bid/vwap_ask` 用的是 `m_secondinstru`，`:1314-1339`），不是 leg A 自己的盘口——用错腿会让"买卖两侧同时成立"永远不出现。
+
 leg B 的深度价不是成交量加权 VWAP，而是权威 `calculate_vwap_px()` 的语义：
 
 ```text
