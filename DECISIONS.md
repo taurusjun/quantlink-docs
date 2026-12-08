@@ -337,3 +337,23 @@
 影响：`010` §5.3、§5.4、§6.5、§6.6、§6.7、§8.1、§9.4、§9.5、§9.7、§12（33–36）、§14-1。
 
 链接：`设计/v4/010-pairarb-strategy-java-design.md` §6.6、§6.7、§9.7
+
+---
+
+## 2026-12-08 — 启动门、HEDGING 语义与 RISK 路径的定性
+
+状态：accepted
+
+背景：全面评审（逐节覆盖）发现三处设计与权威的关系被写错：① 骨架要求"等待 session READY"，但 ORS 全仓没有 `SessionEvent` 的发布者（只有 `sendSession` 定义），按文档实现会永久阻塞；② `HEDGING` 被写成"只发 leg B 对冲/撤单"的互斥相位，与权威"同一周期既报价又对冲"矛盾；③ RISK 路径的平仓被归因到 `CheckSquareoff → HandleSquareoff`，但 `PairwiseArbStrategy` 覆写了 `MDCallBack` 且不调基类，`CheckSquareoff` 在该策略里不可达。
+
+决定：
+
+1. **启动门改为"注册成功"**：以 `ClientRegisterResponse` 为准；`SessionEvent` 只在 P3 补发布后用于降级/断开检测，不作为启动门。线程模型统一为"回调运行在 SDK 的 `ors-sdk-poll` 线程，TradeBot 不自建 poll 循环"。
+2. **`HEDGING` 降为标记型子状态**：表示"当前有未对冲敞口"，不承担门控；报价与对冲在同一周期并存。
+3. **RISK 路径定性为"修正权威的不可达路径"**：权威只置 `m_aggFlat/onFlat` 并停发新单，不撤单、不直接平仓；本设计的 `CANCEL + FLATTEN` 是新增安全语义，文档不得写"与权威一致"。
+
+替代方案：改 ORS 发布 `SessionEvent` 并保留 READY gate（成本高、收益低）；保留 `HEDGING` 互斥相位（与权威和 §6.1 冲突）。
+
+影响：`009` §3.1/§12/§14、`010` §6.7/§7/§7.1/§8.1、骨架 §8.4/§15/§16。P3 若实现，仅影响降级检测，不改启动流程。
+
+链接：`设计/v4/010-pairarb-strategy-java-design.md` §6.7/§7、`设计/v4/009-tradebot-strategy-architecture.md` §3.1、`quantlink-fasttrade/docs/v4/2026-12-02-fasttrade-pairarb-skeleton-design.md` §16
