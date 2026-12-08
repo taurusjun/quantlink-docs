@@ -15,6 +15,7 @@
 - ORS 实施计划：`plans/2026-11-26-ors-implementation.md`
 - TradeBot 修订计划：`plans/2026-12-07-tradebot-revision.md`
 - TradeBot 实施计划：`plans/2026-12-08-tradebot-implementation.md`
+- 190 E2E 部署计划：`plans/2026-12-08-190-e2e-deployment.md`
 - ORS 基线比较：`ref/001-ors-baseline-comparison.md`
 - Pairwise 业务表与 tb 映射：`ref/002-pairwise-business-tb-mapping.md`
 - TradeBot 可视化/控制面调研：`ref/003-tradebot-visualization-control-plane.md`
