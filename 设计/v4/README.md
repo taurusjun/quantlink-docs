@@ -19,6 +19,7 @@
 - TradeBot 外部数据对接：`plans/2026-12-08-tradebot-external-data.md`
 - ORS 手工撤单工具：`plans/2026-12-08-ors-cancel-live-tool.md`
 - ORS 崩溃可观测性：`plans/2026-12-08-ors-crash-observability.md`
+- 公司 RMS 与我们的差异：`plans/2026-12-08-company-rms-vs-ours.md`
 - ORS 基线比较：`ref/001-ors-baseline-comparison.md`
 - Pairwise 业务表与 tb 映射：`ref/002-pairwise-business-tb-mapping.md`
 - TradeBot 可视化/控制面调研：`ref/003-tradebot-visualization-control-plane.md`
