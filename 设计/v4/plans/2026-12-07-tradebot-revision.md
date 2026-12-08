@@ -147,3 +147,25 @@ P5/P6   收尾 + 190 测试
 | D5 | `FactOutbox`/`Clock`/`OrderView`/三个 Policy 的签名（G1/G3） | 实施计划里补，不影响行为定义 |
 | D6 | fake venue 契约（N47） | 随 E2E 一起做 |
 | D7 | agent 三处解析器实测（S5） | 需 190/agent 环境 |
+
+## 9. 既有集成测试失败的根因（2026-12-08）
+
+`fasttrade:access-sdk` 的 `registersAndDeliversSdkEventsToListener` 在 190 上一直是红的（stash 掉 P2 后同样失败，确认与 P2 无关）。用探针定位：
+
+```text
+sessions=1 responses=0 accounts=1 market=1 errors=1
+error: malformed response frame dropped（onResponse）
+```
+
+根因：`ContractCodec.decodeResponse` 直接 `UUID.fromString(decoder.eventId())`。测试 stub 的 `sendResponse` 没设 `eventId`，编码后是空串 → `UUID.fromString("")` 抛异常。加 P1 之前这会**杀掉 poll 线程**；加 P1 之后变成**丢弃整帧回报**——两种都不可接受。
+
+修复：
+
+| 层 | 改动 |
+|---|---|
+| SDK | 空串 → `null`，不抛异常；非空但格式错仍然抛（真脏数据） |
+| SDK 测试 | 新增 `emptyEventIdDecodesToNullInsteadOfFailing` |
+| fasttrade 测试 | stub 的 `sendResponse` 设置 `eventId`，与真实 ORS 一致 |
+| 设计 | `010` §5.4 明确 `eventId == null` 时成交必须 fail closed，不得兜底 |
+
+190 结果：SDK 26 测试通过；`access-sdk` 7 测试通过（此前 1 红）。

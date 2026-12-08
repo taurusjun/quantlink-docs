@@ -386,6 +386,15 @@ FillOutcome onFill(Fill fill)
 
 `FillKey = eventId`（UUIDv7）。`eventId` 由 ORS 在创建执行事件时生成一次，同一事件重发必须复用同一个 UUIDv7；不能由策略或 SDK 重新生成。
 
+**`eventId == null` 的处理**：契约里 `EventId` 是定长 ASCII，空串是合法编码（旧 ORS 或不生成事件的路径）。SDK 把空串解码成 `null` 而不抛异常——抛异常会让整帧被丢弃，丢一笔成交比缺一个 ID 更糟。策略层收到 `null` 时：
+
+```text
+成交（Fill）       -> 视为"无法幂等"，拒绝入账，告警，策略 FAILED
+其他回报（Ack 等） -> 正常处理，但记录"缺 eventId"
+```
+
+不得用 `clientOrderId` 或自造 UUID 兜底。
+
 **唯一例外**：撤单拒绝按全成补记的成交（§6.6）由策略合成，没有 ORS eventId。该成交使用确定性 ID：
 
 ```text
