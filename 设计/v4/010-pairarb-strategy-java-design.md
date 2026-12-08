@@ -80,7 +80,7 @@ OrderView / PnlSnapshot / StrategyHealth
 | I1 | 一笔订单的累计成交量不得超过下单量 | 拒绝该成交，记异常，策略 `FAILED` |
 | I2 | 同一成交事件只能入账一次 | 重复事件计数，不重复更新仓位/PnL |
 | I3 | 订单成交、`LegFillLedger`、`Position`、`PnlBook` 必须同一次更新 | 不允许只更新其中一部分 |
-| I4 | 净仓为 0 时均价必须为 0；净仓非 0 时均价必须为正 | 恢复或成交后校验失败，`FAILED` |
+| I4 | 净仓为 0 时均价必须为 0；净仓非 0 时均价与净仓同号（`sign(avgPrice) == sign(netQty)`） | 恢复或成交后校验失败，`FAILED` |
 | I5 | 策略净 PnL = `carry + legA.net + legB.net` | `carry` 只在策略级，不进入任何一腿的 `realized` |
 | I6 | 终态订单的状态不可再变，但迟到成交事实必须入账 | 迟到成交更新 Fill/Position/PnL；订单状态保持终态 |
 | I7 | 停止快照前，两腿所有订单必须终态 | 未终态则继续撤单/等待，超时 `FAILED` |
@@ -299,7 +299,7 @@ enum OrderState {
     EXPIRED
 }
 
-enum OrderPurpose { QUOTE_LEG_A, HEDGE_LEG_B, FLAT }
+enum OrderPurpose { QUOTE_LEG_A, HEDGE_LEG_B, FLAT }   // FLAT 必须同时带 LegId，区分平哪条腿
 enum OrderType { LIMIT, MARKET }
 enum OrderDuration { DAY, IOC }
 ```
@@ -869,6 +869,8 @@ exposure < 0：买入 leg B
 
 ### 6.4 定时任务
 
+`TimerEvent` 定义为 `record TimerEvent(Instant tickAt, Duration period)`，由运行时每 1s 投递一次，不做秒内对齐；各超时阈值来自 `SessionParams`/`RiskParams`，不硬编码。
+
 `onTimer` 是可靠性增强，不是权威主路径；承载以下检查，不能只依赖 leg A 行情触发：
 
 | 任务 | 周期/条件 | 动作 |
@@ -1177,7 +1179,7 @@ record StrategyHealth(
 |---|---|---|
 | S1 | 文件是输入源，DB 只做审计；任何"DB 优先"的判定都是缺陷 | 交接方向错，按 DB 回退会丢当日成果 |
 | S2 | 输入必须是**本次更新写出**的文件，不是上一份遗留文件 | 启动校验失败，`FAILED` |
-| S3 | 写入成功必须可证明：文件 + sidecar meta（`forTradingDay`/`seq`/`sha256`） | 缺 meta 或 hash 不符 -> `FAILED` |
+| S3 | 写入成功必须可证明：文件 + sidecar meta（`forTradingDay`/`seq`/`sha256`） | 缺 meta 或 hash 不符 -> `FAILED`（迁移首日例外：人工确认并留审计后可启动） |
 | S4 | 写入前不得破坏旧文件：先写 tmp、校验、再原子替换 | 旧文件被截断 = 交接丢失 |
 | S5 | DB 落后不得阻塞交易，但必须可见（`auditBehind` + 标记文件 + 告警） | 静默落后，运维部署时会用旧 `posdetail` 覆盖好文件 |
 
@@ -1516,5 +1518,7 @@ PairwiseArbStrategy.cpp:1102-1133   文件与 DB 用同一个 ss.str()，因此�
 3. `daily_init` 没有交易日字段，部署链路如何保证文件属于当天。**已由 §9.4/§9.5 解决**：交易日归属移到 sidecar meta 的 `forTradingDay`，启动校验不匹配即 fail closed；剩余风险只在迁移首日——meta 尚不存在，需人工确认后写入。
 4. `FROZEN` / `MODIFY_*` 当前 ORS 是否真的不发；若会发，必须补状态或明确 fail closed。**未验证**
 5. ORS 重发时是否真正复用同一个 `eventId`；contract/SDK 已定义该字段。**已实现并有测试**：contract `eb16d02`、SDK `a36312b` 已携带 `eventId`；`OrsContractTest` 覆盖 36 字节线上往返、重发重编码整帧一致、空值保持为空、超长拒绝截断。190 上通过
+
+> 上表「190 上通过」的证据是提交号与运行结论，不含原始日志；复核时按提交号重跑。
 
 > 测试保护的是「同一 `ResponseMsg` 不会被重新生成」。若将来新增真正的重发/重连补发路径，必须复用原对象或原 `eventId`，不能新建 `ResponseMsg` 后交给 `ensureEventIdString()`——那会生成新 ID，本条约束要写进实现评审。

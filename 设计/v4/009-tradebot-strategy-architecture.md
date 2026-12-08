@@ -45,10 +45,17 @@ TradeBotApp
 ```text
 创建 AccessClient / MarketDataRouter / OrderRouter / FactOutbox
 创建策略实例并注入 ExecutionCommandGateway
-运行单线程事件循环
 把行情/回报/定时/控制事件分发给对应策略
 隔离单个策略异常
 ```
+
+**线程模型（以 SDK 现状为准）**：回调运行在 SDK 自建的 `ors-sdk-poll` 线程上（`OrsClient.java:69`），`AccessClient` 没有 `poll()` 方法，`TradeBotApp` 也**不自己建 poll 循环**。`AccessListener` 的契约是"回调不得阻塞"（`AccessListener.java:9`）。
+
+因此：
+
+- 策略回调、发单、记账都在 poll 线程上同步执行；
+- 任何阻塞（等待 DB、等待文件、背压下的 `submitNewOrder`）都会冻结行情与回报；
+- 若将来需要"单线程策略循环"，只能在 poll 线程里做非阻塞入队，由独立线程消费——这属于 P2，不在当前 SPI 内。
 
 不负责：
 
@@ -127,6 +134,10 @@ interface Strategy {
 
     StrategyHealth health();
 }
+
+// StrategyHealth 是共享类型：通用字段（phase/stopStage/lastEventAt/lastError/
+// duplicateFillCount/orphanFillCount/auditBehind）在本文定义；策略私有字段
+// 由具体策略扩展（PairArb 见 010 §8.2），不允许各策略另造一套。
 ```
 
 策略在自己的事件处理中更新账本，并通过 `ExecutionCommandGateway` 发单/撤单。
@@ -198,6 +209,16 @@ record OrderIntent(
 - `Offset` 只作审计意图，不驱动开平：公司 ORS 用自身持仓推导 Open/Close/CloseToday（`orsChina src/ORSServer.cpp:488-540`），`tb_origin` 的 C++ 侧也从不设置 `PosDirection`。`FLAT` 的语义是"请求把策略净仓打到 0"，由策略侧做净值校验；
 - `OrderIntent` 不包含 `clientOrderId`，由执行适配器分配；
 - `Dependency` 只用于审计关联，不驱动执行等待。
+
+类型来源（避免各处自造）：
+
+```text
+InstrumentId      contract 的 symbol + exchange 组合
+LegId             strategy 内部枚举：LEG_A / LEG_B
+OrderPurpose      QUOTE_LEG_A / HEDGE_LEG_B / FLAT
+Side / OrderType / OrderDuration / PositionDirection   一律用 contract 枚举
+Offset            语义等价 PositionDirection；仅审计，不驱动开平（010 §5.3）
+```
 
 ## 8. ExecutionCommandGateway
 
@@ -324,8 +345,8 @@ SUBMITTING / ACKED
 
 ```text
 一个进程 = 一个 TradeBotApp
-一个 TradeBotApp = 一个事件循环
-一个事件循环 = N 个策略
+一个 TradeBotApp 复用 SDK 的 ors-sdk-poll 线程作为唯一回调线程
+N 个策略串行跑在这条线程上
 ```
 
 - N 个策略不共享订单、成交、仓位、PnL；
@@ -350,9 +371,9 @@ SUBMITTING / ACKED
 
 ## 14. 实施顺序
 
+0. 契约冻结：`ExecutionEvent`（含 `CancelRejected.quantity`、`errorMessage` 映射）与 `OrderRef`；同时补 P1（SDK 畸形帧）与 P3（SessionEvent 或删 READY gate）。
 1. 共享层：`AccessClient`、`MarketDataRouter`、`OrderRouter`、`ExecutionCommandGateway`。
 2. `Strategy` SPI 和 `StrategyStartContext`。
-3. `ExecutionEvent` 的 `eventId/errorCode` 契约。
 4. PairArb 策略账本和状态机（见 010）。
 5. 多策略组合和异常隔离。
 6. 回放/重连/迟到回报测试。
