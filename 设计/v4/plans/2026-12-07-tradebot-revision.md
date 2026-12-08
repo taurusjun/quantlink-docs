@@ -74,12 +74,14 @@ P5/P6   收尾 + 190 测试
 | R15 | 启动即对冲无校验 | `:407-408` | `010` §9.2 增加 `BOOTSTRAPPING` 敞口校验 |
 | R16 | 撤单判据状态集错 | `:258`、`:269` | `010` §6.1 改为 {NEW_CONFIRM, MODIFY_CONFIRM, MODIFY_REJECT} |
 
-**仍未做（需决策/排期）**
+**S1–S5 已完成（2026-12-08 第二轮）**
 
-| ID | 项 | 处置 |
+| ID | 项 | 落点 |
 |---|---|---|
-| S1 | `CANCELREQ_PAUSE` 撤单退避 | `010` §6.4 的"撤单超时重发"与权威相反，必须补抑制；否则撤单风暴推高 reject 计数 |
-| S2 | `m_fillOnCxlReject`（撤单拒绝 `Quantity==0` 按全成） | 默认关也要有开关与日志，否则该场景下账本与 ORS 永久分叉 |
-| S3 | `m_rmsQty` 折半重试 | RMS 限额拒绝后反复同量重试会打到 200 次停策略 |
-| S4 | `SIGUSR1/2`（恢复、重载阈值）对应 `ControlEvent` | `STOPPED` 目前是终态，止损后只能重启 |
-| S5 | `tbadmin_agent` 三个格式约束 + 回灌 runbook | 落 `010` §9.7 与部署文档，两个解析器分别测 |
+| S1 | `CANCELREQ_PAUSE` 撤单退避 | `010` §6.6：`Order.cancelBackoffUntil`，同一单撤单被拒后窗口内不重发；§6.4 重发前必须检查 |
+| S2 | 撤单拒绝按全成补记 | `010` §6.6：`fillOnCancelReject` 开关，`quantity==0` 时按**剩余量**补记（权威用订单总量，此处刻意修正以满足 I1） |
+| S3 | RMS 限额拒绝折半 | `010` §6.7：6 个限额错误码 → `rmsQtyCap` 首次 `|netQty|`、再次折半、截断下单量，进入 `EXITING(RISK)` 并平仓 |
+| S4 | `Resume` / `ReloadThresholds` | `010` §6.5：`STOPPED` 不再是终态；`Resume` 不重读 `daily_init`，把 meta `dirty` 置真；§9.5 增加 dirty 校验 |
+| S5 | agent 格式约束 + 回灌 runbook | `010` §9.7（列数相等、尾随换行、`range(len(vec1))` 越界）；§14-1 要求两个解析器分别测；给出 `--resign` / `--restore-from-db` 两个手工入口 |
+
+测试补到 40 条（33–36 覆盖 S1–S4）。S5 的 agent 侧验证仍需在 190/agent 环境做。

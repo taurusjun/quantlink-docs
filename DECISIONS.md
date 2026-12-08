@@ -294,3 +294,24 @@
 影响：`010` §5.5、§9.3、§12 测试 32。债券/收益率标的的 TradeBot 支持需要单独设计，不能复用本节公式。
 
 链接：`设计/v4/010-pairarb-strategy-java-design.md` §5.5、§9.3、`设计/v4/plans/2026-12-07-tradebot-revision.md` §6
+
+---
+
+## 2026-12-08 — STOPPED 不是终态，恢复语义与 meta.dirty
+
+状态：accepted
+
+背景：权威用 `SIGUSR1` → `HandleSquareON` 在停止后恢复报价，`SIGUSR2` 重载阈值；新设计原先把 `STOPPED` 当终态，止损后只能重启进程，而重启会重读 `daily_init`，把已经正确的内存状态退回旧快照。同时发现：恢复之后如果盘中有交易而进程崩溃，磁盘上的快照会被后续交易超越，但 `forTradingDay` 仍然匹配，次日启动会静默接受旧数据。
+
+决定：
+
+1. `onControl` 支持 `Resume` / `ReloadThresholds` / `Stop` / `SetExternalOffset` / 可选 `ForceFlat`。
+2. `STOPPED` 不再是终态：`Resume` 只允许从 `STOPPED`/`HOLDING` 回到 `QUOTING`，**不重读 `daily_init`**（内存状态仍是最新的），`hedgeRepeat` 置 1。
+3. `Resume` 把 meta 的 `dirty` 置真；启动校验遇到 `dirty == true` 一律 fail closed，只能人工确认后 `--resign` 或 `--restore-from-db`。
+4. `FAILED` 仍是终态，只能人工重启。
+
+替代方案：把 `STOPPED` 当终态、恢复靠重启进程。不采用：重启会退回到盘前快照，丢掉当日已实现状态。
+
+影响：`010` §6.5、§7 状态机表、§9.4 meta 字段、§9.5 启动矩阵、§12 测试 40、§13 范围。控制面需要在 `ControlEvent` 里提供 `Resume` 与 `ReloadThresholds`。
+
+链接：`设计/v4/010-pairarb-strategy-java-design.md` §6.5、§9.4、`设计/v4/plans/2026-12-07-tradebot-revision.md` §6

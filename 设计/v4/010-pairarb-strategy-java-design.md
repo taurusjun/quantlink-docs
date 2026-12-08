@@ -858,15 +858,73 @@ exposure < 0：买入 leg B
 
 ### 6.5 控制事件
 
-`onControl` 至少支持：
+`onControl` 支持：
 
 ```text
-Stop(reason)
-SetExternalOffset(value)
+Stop(reason)               -> EXITING（等价权威 SIGTSTP/TERM）
+Resume()                   -> STOPPED/HOLDING 恢复报价（等价权威 SIGUSR1 -> HandleSquareON）
+ReloadThresholds()         -> 重读 control/model/StrategyConfig 并重算 place/remove（等价 SIGUSR2）
+SetExternalOffset(value)   -> 更新 SpreadState.externalOffset
+ForceFlat(scope)           -> 可选：单腿/双腿强平（等价权威信号 36/37）
 ```
 
-`Stop` 触发 `EXITING`；`SetExternalOffset` 更新 `SpreadState.externalOffset`。  
-其余控制事件按 009/contract 的路由处理。
+规则：
+
+- `Stop` 进入 `EXITING`；`Resume` 只允许从 `STOPPED` 或 `HOLDING` 进入 `QUOTING`，**不重读 `daily_init`**，因为内存状态仍是最新的；`hedgeRepeat` 置 1（对齐 `HandleSquareON:1024`）。
+- `Resume` 必须把 meta 的 `dirty` 置真（§9.4）：快照已经被后续交易超越，下次启动必须人工确认，不能自动接着跑。
+- `ReloadThresholds` 只重算阈值，不动订单、仓位、Phase；参数非法则拒绝本次重载并告警，保留旧值。
+- `STOPPED` 不再是终态；但 `FAILED` 仍是终态，只能人工重启。
+
+### 6.6 撤单退避与撤单拒绝
+
+**撤单退避**（权威 `ExecutionStrategy.cpp:1772-1778`）：
+
+```text
+同一订单撤单被拒后，在 cancelReqPause 窗口内不再对该订单发撤单
+cancelReqPause 默认 0（不抑制），配置值按秒解析
+```
+
+- 状态存在 `Order.cancelBackoffUntil`，回 `ACKED`/`PARTIALLY_FILLED` 时写入；
+- 撤单超时重发（§6.4）必须先检查 `cancelBackoffUntil`，否则形成撤单风暴，reject 计数被推高到停策略；
+- 只对"同一订单"生效，不影响其他订单撤单。
+
+**撤单拒绝按全成补记**（权威 `ExecutionStrategy.cpp:1880-1887`，开关 `m_fillOnCxlReject`，默认 false）：
+
+```text
+收到 CancelRejected 且 response.quantity == 0：
+  fillOnCancelReject == true  -> 按该订单**剩余量**（order.qty - order.filledQty）
+                                 以订单价补一笔成交，并告警 "TRADE ON CANCEL REJECT"
+  false                       -> 保持 ACKED/PARTIALLY_FILLED，等对账
+```
+
+- 权威用的是订单总量 `m_Qty`；新系统用剩余量，避免"部分成交 + 撤单拒绝"时重复计仓（满足 I1）。这是刻意修正，需在测试里锁定。
+- 补记的成交必须走正常入账链路（`LegFillLedger` / `Position` / `PnlBook`），不能只改状态。
+
+### 6.7 限额拒绝与数量折半
+
+权威 `ExecutionStrategy.cpp:1078-1091`：RMS 限额类拒绝会置 `aggFlat/onExit/onCancel/onFlat` 并把 `m_rmsQty` 折半，之后所有下单量被截断（`ExtraStrategy.cpp:604-606`）。
+
+限额类错误码（触发条件）：
+
+```text
+E_RMS_ORDER_QTY_LIMIT_BREACHED
+E_RMS_ORDER_VALUE_LIMIT_BREACHED
+E_RMS_TICKER_OO_LIMIT_BREACHED
+E_RMS_TICKER_VALUE_LIMIT_BREACHED
+E_RMS_QUANTITY_PERORDER_IN_LOTS_FIRMLEVEL
+E_RMS_TOTAL_POSITION_IN_LOTS_FIRMLEVEL
+```
+
+```text
+首次触发：rmsQtyCap = max(1, |netQty|)
+再次触发：rmsQtyCap = (sendInLots) ? rmsQtyCap / 2
+                              : (rmsQtyCap / (2 * lotSize)) * lotSize
+所有下单量：qty = min(intendedQty, rmsQtyCap)
+```
+
+- 触发后进入 `EXITING(RISK)` 并**开启 FLATTEN**（权威此路径确实平仓，与 reject>200 路径不同）；
+- 只告警一次，避免刷屏；
+- `rmsQtyCap` 是策略状态，不放进 `RiskPolicy`（`RiskPolicy` 只做纯判断）。
 
 ## 7. 状态机
 
@@ -904,7 +962,7 @@ enum StopReason {
 | `HEDGING` | leg A 有成交/敞口超阈值 | 只发 leg B 对冲/撤单 | 敞口低于阈值 -> `QUOTING` 或 `HOLDING`；风控 -> `EXITING` |
 | `HOLDING` | 已对冲仓位存在，报价被暂停 | 不新增报价；只处理回报/撤单 | 风控解除 -> `QUOTING`；停止 -> `EXITING` |
 | `EXITING` | 停止/收盘/风控 | 按 `StopStage` 撤单、对冲、平仓、快照 | 快照成功 -> `STOPPED`；失败 -> `FAILED` |
-| `STOPPED` | 快照成功 | 无 | — |
+| `STOPPED` | 快照成功 | 只处理回报/控制事件，不发新单 | `onControl(Resume)` -> `QUOTING`（meta 置 `dirty`）；`FAILED` 才是终态 |
 | `FAILED` | 不可恢复错误 | 不发单，等人工 | — |
 
 ### 7.1 停止路径
@@ -1173,6 +1231,7 @@ seq            单调递增；同一交易日重复写入时递增
 sha256         快照文本的 sha256
 writtenAt      写入时间
 consumedFor    onStart 成功应用后置为当日；用于识别盘中重启
+dirty          Resume 后置真：快照已被后续交易超越，下次启动必须人工确认
 ```
 
 ### 9.5 启动校验
@@ -1187,6 +1246,7 @@ consumedFor    onStart 成功应用后置为当日；用于识别盘中重启
 | `sha256(file) != meta.sha256` | 文件被覆盖或只写了一半 | fail closed + 告警，提示检查 `posdetail` 是否旧 |
 | `meta.forTradingDay != 今天` | 漏了一天：前一天没收尾，或盘中崩溃 | fail closed，人工确认 |
 | `meta.consumedFor == 今天` | 当天已经启动过（盘中重启） | 不自动启动，转人工对账 |
+| `meta.dirty == true` | 快照被 Resume 之后的交易超越 | fail closed，人工确认后重新生成快照或 `--resign` |
 | 全部匹配 | 正常交接 | 启动，`onStart` 成功后回写 `consumedFor` |
 
 - 绝不自动用 DB 覆盖文件；只提供显式运维命令 `--restore-from-db`（需人工确认）。
@@ -1225,6 +1285,20 @@ posdetail 与 daily_init 是同一段文本
 - DB 追平是防回灌的第一道闸：`posdetail` 与文件一致时，回灌是幂等的；
 - meta 的 hash 是第二道闸：`posdetail` 落后时回灌会让 `sha256(file) != meta.sha256`，启动被 §9.5 拦住，而不是拿旧仓位开跑；
 - `AUDIT_PENDING` 存在时，运维禁止部署/改参（写进 runbook），因为它意味着"现在回灌会冲掉好文件"。
+
+**回灌 runbook**（部署/改参导致 `daily_init` 被旧 `posdetail` 覆盖时）：
+
+```text
+1. 启动被 §9.5 拦住（sha256 失配），不要手工改 meta 绕过
+2. 确认哪个更新：比较 daily_init 的 mtime、.prev、posdetail 的更新时间
+3. 二选一：
+   a) 文件更新（正常情况）：--restore-from-db 不用，改为
+      --resign <sid> 用当前文件重新生成 meta（保持 forTradingDay 不变）
+   b) DB 更新：--restore-from-db <sid> 用 posdetail 覆盖文件并重算 meta
+4. 两个命令都要求显式确认，且都必须写审计日志（谁、什么时候、选了什么）
+```
+
+`--resign` 与 `--restore-from-db` 是仅有的两个手工入口，其余路径一律 fail closed。
 
 ## 10. 与 009 的关系
 
@@ -1295,10 +1369,14 @@ posdetail 与 daily_init 是同一段文本
 30. `STOPPED` 后成交：按权威口径（回报 `Quantity`、对手 BBO ∓ `1*SLOP`）发反向单；设计新增的账本修正、修正快照、拒绝 `FAILED` 分别断言。
 31. 流控门：窗口内既不新增对冲，也不发平仓单（`ShouldFlat` 同样被拦）。
 32. `daily_init.pnl` 列：某腿净仓为 0 时该腿贡献 0（复刻 `GetRealPnl`），空仓日不清零当日已实现。
-33. 未知 `clientOrderId` 成交进入 orphan，不更新仓位。
-34. `quantAhead` 初始化：挂单价等于盘口档价时取该档数量，否则为 0。
-35. 成交减少 `quantAhead`；delete/modify 按 ahead/behind 扣减；add 增加 `quantBehind`。
-36. invisible-book：只有 `useInvisibleBook`、`level > 0`、档位有空隙、价差仍满足、且 `quantAhead > lotSize` 时才改善一个 tick。
+33. 撤单退避：同一订单撤单被拒后，窗口内不再重发；窗口外可重发；其他订单不受影响。
+34. 撤单拒绝 `quantity == 0`：开关开时按**剩余量**在订单价补记成交并告警；开关关时保持 `ACKED`/`PARTIALLY_FILLED`。
+35. RMS 限额拒绝：`rmsQtyCap` 首次为 `|netQty|`、再次触发折半（按 `lotSize` 取整）；后续下单量被截断；进入 `EXITING(RISK)` 并平仓。
+36. `Resume`：`STOPPED -> QUOTING`，不重读 `daily_init`，`hedgeRepeat` 置 1，meta `dirty=true`；用 dirty 的 meta 启动必须 fail closed。
+37. 未知 `clientOrderId` 成交进入 orphan，不更新仓位。
+38. `quantAhead` 初始化：挂单价等于盘口档价时取该档数量，否则为 0。
+39. 成交减少 `quantAhead`；delete/modify 按 ahead/behind 扣减；add 增加 `quantBehind`。
+40. invisible-book：只有 `useInvisibleBook`、`level > 0`、档位有空隙、价差仍满足、且 `quantAhead > lotSize` 时才改善一个 tick。
 
 ## 13. 范围边界
 
@@ -1309,11 +1387,12 @@ posdetail 与 daily_init 是同一段文本
 - 多配对、跨品种对冲比率、动态配对不在本设计。
 - 交接依赖 `daily_init.<sid>.meta` 旁挂文件（`forTradingDay`/`seq`/`sha256`/`consumedFor`），不修改 `daily_init` 的 header 与列序；meta 缺失视为迁移首日。
 - 崩溃恢复不在本设计；盘中崩溃按人工对账处理，`meta.consumedFor` 用于识别这种情况。
+- 支持 `Stop` / `Resume` / `ReloadThresholds` 三个控制事件；`Resume` 只恢复内存状态，不重读 `daily_init`，并把 meta 的 `dirty` 置真。
 - 009 的共享 SPI 修订在后续文档进行，010 只定义 PairArb 的领域模型。
 
 ## 14. 实现前必须验证
 
-1. `tbadmin_agent` 是否接受完整 header（含 `px1/px2/max_pnl/pnl`），以及字段顺序是否固定。**未验证**
+1. `tbadmin_agent` 是否接受完整 header（含 `px1/px2/max_pnl/pnl`），以及字段顺序是否固定。**未验证**。必须用**两个解析器分别测**：`admin.cpp` 的 `split(posdetail,'\n')` 路径与 `hft_manager.py:140-147` 的 `range(len(vec1))` 路径；后者要求 header 与数据行列数严格相等、文本尾随换行。
 2. ORS 是否能在事件创建时生成 UUID，并在重发时复用同一个 `eventId`；否则成交幂等不成立。**已实现并有测试**：生成逻辑收敛到 `src/infra/EventId.{h,cpp}`，`ensureEventIdString()` 只在字段为空时生成；`tests/unit/EventIdTest.cpp`（`ctp_event_id`）覆盖格式、生成一次、重发复制后不被覆盖、预置值不被覆盖。190 上 20/20 通过
 3. `daily_init` 没有交易日字段，部署链路如何保证文件属于当天。**已由 §9.4/§9.5 解决**：交易日归属移到 sidecar meta 的 `forTradingDay`，启动校验不匹配即 fail closed；剩余风险只在迁移首日——meta 尚不存在，需人工确认后写入。
 4. `FROZEN` / `MODIFY_*` 当前 ORS 是否真的不发；若会发，必须补状态或明确 fail closed。**未验证**

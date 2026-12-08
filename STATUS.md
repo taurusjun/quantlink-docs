@@ -13,7 +13,7 @@
 - `quantlink-docs` 只保留 `设计/v1..v4`；调查文档已归入项目/legacy。
 - `quantlink-docs/设计/v4/` 新增 TradeBot 设计族：`007` 设计依据、`008` PairArb 权威行为研究、`009` 策略架构、`010` PairArb Java 设计；`ref/003` 控制面调研、`ref/004` 外部架构调研。
 - contract / ORS / SDK 三仓落地 UUIDv7 `eventId`：`OrsResponse.eventId`（`eb16d02`）、ORS `ensureEventId()` 仅空时生成（`a39d051`）、SDK 暴露 `validBids/validAsks` 与 `eventId`（`a36312b`）。
-- TradeBot 设计评审（2026-12-07，基准 `tb_origin`）完成：7 项阻断。`daily_init` 交接、`2day`、开平语义、费率四项已定并落地；R1–R5 已按权威修订；第二轮评审又发现 R3 方向错误、R2/R4 夸大，并新增 11 处偏差，已修 R6–R16（四条对冲路径、IOC 不可撤、`NORMAL` 补敞口到 0、流控缺陷、收盘路径、`pnl` 口径、perYield 排除、启动敞口校验）。剩余 S1–S5（撤单退避、撤单拒绝补记、RMS 折半、恢复信号、agent 格式）与 P1–P6 见 revision plan。
+- TradeBot 设计评审（2026-12-07，基准 `tb_origin`）完成：7 项阻断。`daily_init` 交接、`2day`、开平语义、费率四项已定并落地；R1–R5 已按权威修订；第二轮评审又发现 R3 方向错误、R2/R4 夸大，并新增 11 处偏差，已修 R6–R16（四条对冲路径、IOC 不可撤、`NORMAL` 补敞口到 0、流控缺陷、收盘路径、`pnl` 口径、perYield 排除、启动敞口校验）。S1–S4 也已补齐（撤单退避、撤单拒绝按剩余量补记、RMS 限额折半、`Resume`/`ReloadThresholds` 与 meta `dirty`），S5 的格式约束与回灌 runbook 已进 `010` §9.7，agent 侧验证待 190。剩余 P1–P6 见 revision plan。
 - `eventId` 生成一次/重发复用的契约测试补齐：ORS `src/infra/EventId.{h,cpp}` + `tests/unit/EventIdTest.cpp`（`ctp_event_id`），contract `OrsContractTest` 增加重发重编码、空值、超长三例；190 通过（ORS 20/20、contract 9/9）。
 - `quantlink-data` 纳入 `quantlink-deploy`：wheelhouse、venv、systemd units/timers、SQL migrations、`/opt/quantlink/data`。
 - 190 release：`contract-1.0.0_simvenue-0.2.5_fasttrade-0.2.0_ors-v4_aeron-1.54.0_20261130T141145Z`。
@@ -60,12 +60,13 @@
 
 ## 下一步
 
-1. 按 `设计/v4/plans/2026-12-07-tradebot-revision.md` 执行 P1–P6（SDK/ORS 平台能力）；R1–R5 已完成（2026-12-08）。
-2. 实现前闭环 `010` §14 剩余 2 个未验证项（`tbadmin_agent` header、`FROZEN`/`MODIFY_*`）。
-3. 按骨架设计 §16 顺序实现 TradeBot（`ExecutionCommandGateway` → `Strategy` SPI → PairArb 账本 → 多策略隔离）。
-4. FastTrade E2E 在 TradeBot 实现后再做。
-5. 如需要，再按子目录索引 `146/2/usr`、`opt`、`includeBak`；主代码已覆盖。
-6. CTP VenueSession / 24h soak / SimShengli 等窗口；更新版本矩阵和 handoff。
+1. 按 `设计/v4/plans/2026-12-07-tradebot-revision.md` 执行 P1–P6（SDK/ORS 平台能力）；R 系列与 S 系列已完成（2026-12-08）。
+2. 在 190/agent 环境验证 `daily_init` 两个解析器的兼容性（S5）。
+3. 实现前闭环 `010` §14 剩余 2 个未验证项（`tbadmin_agent` header、`FROZEN`/`MODIFY_*`）。
+4. 按骨架设计 §16 顺序实现 TradeBot（`ExecutionCommandGateway` → `Strategy` SPI → PairArb 账本 → 多策略隔离）。
+5. FastTrade E2E 在 TradeBot 实现后再做。
+6. 如需要，再按子目录索引 `146/2/usr`、`opt`、`includeBak`；主代码已覆盖。
+7. CTP VenueSession / 24h soak / SimShengli 等窗口；更新版本矩阵和 handoff。
 
 ## 最后验证
 
