@@ -37,7 +37,7 @@ Grafana（VictoriaLogs 数据源、Explore、Dashboard）
 - ORS：JSONL，一行一个 JSON，字段为 `ts/level/event/message` 加动态字段。
 - SimVenue：Logback 纯文本格式，不是 JSON。
 - FastTrade：目前只有 `access-sdk` 和 smoke，没有真正的策略运行时。
-- ORS SDK：SLF4J API，库本身不配置输出。
+- ORS SDK：SLF4J API，库本身不配置输出；已接入共享 `QuantLinkLog` 事件封装（事件表见 `non-order-log-design.md` §8.1）。
 - 190 上 ORS 日志路径：
 
 ```text

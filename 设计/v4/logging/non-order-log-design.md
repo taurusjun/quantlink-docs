@@ -365,6 +365,27 @@ type:system event:metrics
 - Grafana 能按 type、instrument、account_id、error_code 过滤；
 - 不改变交易、RMS、CTP、Aeron 行为。
 
+## 8.1 ORS SDK 事件（transport / session / account）
+
+SDK 通过 `com.quantlink.logging.QuantLinkLog.event()` 输出，只发 SLF4J，不配置 appender。事件名与字段如下（全部 snake_case，`message` 只写短句）：
+
+| event | type | message | 关键字段 |
+|---|---|---|---|
+| `ors.session.registered` | session | client registered | `client_id`、`account_id`、`venue_id`、`environment` |
+| `ors.session.register_rejected` | session | client registration rejected | `account_id`、`error_code`、`error_message` |
+| `ors.transport.malformed_frame` | transport | malformed frame dropped | `stream`、`error_type`、`error_message`（守卫已限流：前 3 帧 + 每 100 帧） |
+| `ors.transport.outbound_rejected` | transport | outbound queue full, request dropped | `operation`、`queue_depth` |
+| `ors.transport.publication_closed` | transport | request publication closed, outbound queue cleared | `client_id` |
+| `ors.transport.poll_failed` | transport | SDK poll loop failed | `client_id`、`error_type`、`error_message` |
+| `ors.account.query_timeout` | account | account query timeout | `request_id`、`account_id` |
+
+规则：
+
+- `error_code` 统一字符串、`error_message` 统一描述；两者不得拼进 `message`；
+- 队列深度用 `queue_depth`，不要新增 `depth/pending/queueSize`；
+- 流名用 `stream`（取值 `market/response/account/session/control`），不要 `streamName`；
+- 畸形帧日志天然限流，不能在调用点再无条件打日志。
+
 ## 9. 非目标
 
 - 不修改订单状态机；
