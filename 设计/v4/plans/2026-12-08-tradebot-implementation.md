@@ -108,9 +108,11 @@ quantlink-fasttrade/
 - 撤单拒绝回退 + 退避窗口；
 - `eventId == null` 的成交拒绝入账。
 
-### M2 报价
+### M2 报价 — **已完成（2026-12-08）**
 
-产出：`SpreadState`、`QuotePolicy`、`calculateDepthPrice`、库存偏斜、`quantAhead` 种子与 invisible-book 改善。
+产出（`tradebot/quotearb/`）：`SpreadState`（ALPHA EWMA + 外部偏移 + away 守卫）、`QuoteParams`、`Thresholds`、`InventorySkew`、`DepthPrice`（`calculate_vwap_px` 语义）、`QuotePlanner`（撤旧 → 逐档 → 仓位/数量上限 → invisible-book 改善，纯决策返回 `QuoteIntent`）、`QueuePosition`（种子 + 可选滚动更新）。
+
+实际交付：24 个测试（`SpreadStateTest` 4、`DepthPriceTest` 3、`InventorySkewTest` 4、`QuotePlannerTest` 7、`QueuePositionTest` 6），190 全绿；`tradebot` 63、全仓 72。
 
 验收：6、8、9、10、11、12、27、28、31、38、39。
 
@@ -194,7 +196,7 @@ quantlink-fasttrade/
 |---|---|---|
 | M0 ✅ | 44（配置门禁）、路由/orphan 基础、异常隔离 | U + C |
 | M1 ✅ | 1、2、3、4、5、6、7、24、32、33、34、37、41、42、43 | U（PnL/账本）+ C（事件适配） |
-| M2 | 8、9、10、11、12、29、38、39、40 | U（spread/深度价/偏斜/报价决策）+ I（报价循环） |
+| M2 ✅ | 8、9、10、11、12、29、38、39、40 | U（spread/深度价/偏斜/报价决策）+ I（报价循环） |
 | M3 | 13、14、15、16、25、26、27、28、30、31、35 | U（四路径判定）+ I（两腿链路） |
 | M4 | 17、18、19、20、21、22、23、36 | U（写入协议/矩阵）+ I（断电点模拟） |
 | M5 | 多策略隔离、FactOutbox 丢包计数、健康聚合 | C + I |
