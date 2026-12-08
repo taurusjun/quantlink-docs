@@ -247,6 +247,7 @@ sealed interface CommandOutcome {
 - `Queued` 是新增状态，不是 `Sent` 的同义词：传输层背压时帧已进入 **SDK 出站队列**，由 poll 迭代发布；调用方不得把 `Queued` 当成"已发出"；
 - 队列属于 SDK 传输层（`OutboundQueue` + `OutboundDrainer`），策略层不感知队列、不参与重试；队列满时返回 `NotSent(retryable=false)`；
 - 出站队列的排空在 poll 循环里做，单次迭代有批上限，保证行情处理不被发送饿死；
+- 这层队列是权威 SHM 请求队列的对应物：权威的 `MultiWriterMultiReaderShmQueue` 的 `isFull()` 恒为 `false`、`enqueue` 只管 `head.fetch_add` + `memcpy`，溢出就覆盖（`hftbase/Ipc/include/multiwritermultireadershmqueue.h:118-130`、`:250-253`），所以 TradeBot 的发送调用永远不阻塞、也可能**静默丢单**。本设计保留"不阻塞"，但把"静默覆盖"换成"有界队列 + 显式 `REJECTED`"，让丢单可观测；
 - `NotSent` 表示本地/传输失败，订单未发出；
 - `cancel` 必须带 `OrderRef`：SDK 的 `OrsCancelRequest` 需要 `symbol/exchangeType/side`（`OrsCancelRequest.java:8-20`），只有 `clientOrderId` 无法构造；
 - 执行适配器不修改策略账本。
