@@ -141,7 +141,7 @@ P5/P6   收尾 + 190 测试
 | ID | 项 | 为什么留着 |
 |---|---|---|
 | ~~D1~~ | ~~`quantAhead` 逐笔语义与 `updateType`~~ | **已结论**：公司 ORS 恒 `'O'`（`main.cpp:74-77` 设一次、`MdSpi` 不改）、新 ORS 恒 0；`m_lastTradedQuantity` 两套都恒 0。CTP 是快照源，只能差分推断。已落 `010` §6.1.2 |
-| D2 | 未实现 PnL 简化、峰值口径（N6/N7） | 影响 `max_pnl`，需与权威逐项对齐后再定 |
+| ~~D2~~ | ~~未实现 PnL 简化、峰值口径~~ | **已完成**：`010` §5.5 改为权威模型（未实现含平仓成本、费用分 `feeThisTrade`/`totalFee` 两层、已实现分本周期与跨周期）；§5.6 按 `UpdateNetPnl` 定峰值与回撤；测试 41–43 |
 | D3 | `mark()`/`updateQueue()` 的前后条件（N25） | 等 D1 定了才有意义 |
 | D4 | 费率来源（N26） | 依赖公司配置表字段名 |
 | D5 | `FactOutbox`/`Clock`/`OrderView`/三个 Policy 的签名（G1/G3） | 实施计划里补，不影响行为定义 |
@@ -181,3 +181,16 @@ error: malformed response frame dropped（onResponse）
 | 未知订单 | 策略 `m_ordMap` 查不到 → 静默 | 设计为 orphan + 告警 |
 
 结论：权威没有解决这个问题，只是让旧单"可见但不管"；我们的过滤模式比它严格，反而把"可见"也丢了。修订后默认 `ACCOUNT`，与权威对齐；续号是权威没有、我们额外补的。
+
+## 11. D2 与权威的对比（2026-12-08）
+
+| 维度 | 权威 `CalculatePNL`（`ExecutionStrategy.cpp:2126-2145`） | 修订前 | 修订后 |
+|---|---|---|---|
+| 未实现 | `netQty * ((bid - buyPrice - bid*sellExchTx)*mult - sellExchContractTx)`（多头），即**含平仓成本** | `q*(mark-avg)*mult`，无成本项 | 照抄权威 |
+| 本周期已实现 | `qty*(sellPrice-buyPrice)*mult` 加进未实现 | 混进 `realized` | 照抄 |
+| 费用 | 两层：`m_transValue`（本笔，减在未实现）与 `m_transTotalValue`（累计，减在 net） | 单层 `fees` | 照抄 |
+| 已实现归宿 | 只在净仓归零时结算进 `m_realisedPNL` | 每笔减仓即累加 | 照抄 |
+| 峰值 | 策略级 `m_maxPNL` 由 `UpdateNetPnl` 在 `pairNet` 上更新 | 同方向，但顺序未写死 | 明确"先算后比" |
+| 回撤 | `max - net`（正），阈值只告警 | 同 | 补"只告警"与腿级符号差异 |
+
+结论：简化版在**陡峭盘口**和**部分平仓**两种情形下会高估 PnL；`max_pnl` 因而偏高，次日回撤基准失真。

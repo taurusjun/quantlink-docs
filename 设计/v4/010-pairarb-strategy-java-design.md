@@ -481,46 +481,50 @@ q' = q + tradeSign * closed
 净仓为 0 时 `avgPrice = 0`。  
 开仓也计费。
 
-费用（权威 `ExecutionStrategy.cpp:2063-2066`，买卖分别计）：
+费用与 PnL（与权威 `ExecutionStrategy.cpp:2062-2145` 逐项对齐，非 perYield）
+
+权威把费用嵌在"未实现"里，不是单独减一项。字段对应：
+
+| 权威字段 | 本设计 | 含义 |
+|---|---|---|
+| `m_buyValue/m_buyQty/m_buyPrice` | `buyValue/buyQty/buyPrice` | **当前周期**（自上次净仓归零以来）买入侧累计 |
+| `m_buyTotalValue/m_buyTotalQty` | `buyTotalValue/buyTotalQty` | **全天**累计，平仓时重置当前周期但不清这两项 |
+| `m_transValue` | `feeThisTrade` | 本笔成交的费用 |
+| `m_transTotalValue` | `totalFee` | 全天累计费用，只在净仓归零时重算 |
+| `m_realisedPNL` | `realizedAtFlat` | 上次净仓归零时结算的已实现（毛额） |
 
 ```text
-fee = (buyExchTx * buyValue + sellExchTx * sellValue) * multiplier
-    + (buyExchContractTx * buyQty + sellExchContractTx * sellQty)
+# 1. 每笔成交后
+feeThisTrade = (buyExchTx*buyValue + sellExchTx*sellValue) * multiplier
+             + (buyExchContractTx*buyQty + sellExchContractTx*sellQty)
+
+# 2. 净仓归零的那一刻
+totalFee      = (buyExchTx*buyTotalValue + sellExchTx*sellTotalValue) * multiplier
+              + (buyExchContractTx*buyTotalQty + sellExchContractTx*sellTotalQty)
+realizedAtFlat = (sellTotalValue - buyTotalValue) * multiplier
+reset: buyValue/buyQty/buyPrice、sellValue/sellQty/sellPrice、feeThisTrade = 0
+
+# 3. 估值（每次行情/成交后）
+qty = netQty > 0 ? sellQty : buyQty
+
+unrealized = netQty > 0
+    ? netQty * ((bid - buyPrice - bid*sellExchTx) * multiplier - sellExchContractTx)
+    : -netQty * ((sellPrice - ask - ask*buyExchTx) * multiplier - buyExchContractTx)
+
+unrealized += qty * (sellPrice - buyPrice) * multiplier   // 本周期已平部分的毛实现
+unrealized -= feeThisTrade
+
+gross = realizedAtFlat + unrealized
+legNet = gross - totalFee
 ```
 
-- `buyValue/sellValue` 是成交金额（`price * qty` 的累计），`buyQty/sellQty` 是手数。
-- 开仓与平仓都计费；买卖费率不同（平今、交易所返还）。
-- 单一费率会把 `daily_init.pnl` 写错，而 `pnl` 是次日回撤基准，错误会跨日继承。
+要点（这几条正是简化版会算错的地方）：
 
-**`perYield` 不在本设计范围**。它不是"另一种费率口径"，而是另一套定价基准：成交金额按 `BondPrice(price, days)` 折算（`:2003-2016`）、已实现符号翻转、未实现 PnL 走另一条公式（`:2130-2133`）。本设计的目标是期货配对，因此：
-
-```text
-InstrumentSpec.perYield == true  -> 启动失败，不支持
-```
-
-如需支持债券/收益率标的，另立设计，不能只改费率。
-
-未实现：
-
-```text
-mark = 多头用 bid，空头用 ask
-unrealized = q * (mark - avg) * multiplier
-```
-
-单腿净额：
-
-```text
-legNet = realized + unrealized - fees
-```
-
-策略净额：
-
-```text
-pairNet = carry.pnl + legA.net() + legB.net()
-```
-
-`carry` 只在 `PairArbStrategy`，不进入任何一腿的 `realized`。  
-`PnlBook` 不持有 `carry`、不持有策略峰值。
+- **未实现里含"平仓成本"**：多头用 `bid` 估值，同时减掉 `bid*sellExchTx*multiplier` 与 `sellExchContractTx`（按 bid 平仓要付的费）；空头对称。只写 `q*(mark-avg)*mult` 会高估。
+- **已实现分两处**：本周期已平部分在 `unrealized` 里（`qty*(sellPrice-buyPrice)*mult`）；跨周期已实现只在净仓归零时结算进 `realizedAtFlat`。
+- **费用分两层**：`feeThisTrade` 减在 `unrealized` 里，`totalFee` 减在 `legNet` 上；两者不能重复扣。
+- **净仓为 0 时**：`qty = 0`、`feeThisTrade = 0`、未实现为 0，所以 `legNet == realizedAtFlat - totalFee`，与权威一致。
+- 开仓也计费；买卖费率分别计。
 
 ### 5.6 策略级 Carry
 
@@ -528,11 +532,20 @@ pairNet = carry.pnl + legA.net() + legB.net()
 record Carry(double pnl, double peakPnl) {}
 ```
 
-- `carry.pnl` 来自 `daily_init.pnl`；
-- `carry.peakPnl` 来自 `daily_init.max_pnl`；
-- 每次 `pairNet` 更新后更新策略峰值；
-- 回撤 = `peakPnl - pairNet`；
-- `PnlBook` 只负责单腿，不参与策略峰值。
+按权威 `UpdateNetPnl()`（`PairwiseArbStrategy.cpp:1422-1440`）：
+
+```text
+pairNet  = carry.pnl + legA.legNet + legB.legNet
+if (pairNet > carry.peakPnl) carry.peakPnl = pairNet      // 先算后比
+drawdown = carry.peakPnl - pairNet                        // 正值
+if (maxDrawdown > 0 && drawdown >= maxDrawdown) -> 只告警，不自动平仓
+```
+
+- `carry.pnl` ← `daily_init.pnl`，`carry.peakPnl` ← `daily_init.max_pnl`（权威 `:64-66` 同样从文件恢复）。
+- 顺序固定：先更新两条腿的 `legNet`，再算 `pairNet`，再比较峰值；不能先比后算。
+- 峰值只定义在 `pairNet` 上，不放进任何一腿的 `PnlBook`。权威腿里也有 `m_maxPNL`（`:2145`），但写进 `daily_init` 的是策略级 `m_maxPNL`（`PairwiseArbStrategy.cpp:1122`）。
+- `drawdown` 用正数；权威腿级还维护 `m_drawdown = m_netPNL - m_maxPNL`（负数），两者不要混用。
+- 回撤阈值只告警：权威在 `:1427-1437` 只发监控告警，不触发平仓。
 
 ## 6. 行为规则
 
@@ -1527,6 +1540,9 @@ PairwiseArbStrategy.cpp:1102-1133   文件与 DB 用同一个 ss.str()，因此�
 38. `quantAhead` 初始化：挂单价等于盘口档价时取该档数量，否则为 0。
 39. 成交减少 `quantAhead`；delete/modify 按 ahead/behind 扣减；add 增加 `quantBehind`。
 40. invisible-book：只有 `useInvisibleBook`、`level > 0`、档位有空隙、价差仍满足、且 `quantAhead > lotSize` 时才改善一个 tick。
+41. PnL 与权威逐项对账（非 perYield）：非法 `perYield` 配置被拒绝；一条腿"开仓 → 部分平 → 全平"全过程中 `feeThisTrade/totalFee/realizedAtFlat/unrealized/legNet` 与权威公式逐项相等。
+42. 未实现必须含平仓成本：多头 `bid` 估值时减去 `bid*sellExchTx*multiplier` 与 `sellExchContractTx`；空头对称。只算 `q*(mark-avg)*mult` 的实现在陡峭盘口下会被测试抓出。
+43. 峰值与回撤：`pairNet` 先更新再比较；`peakPnl` 单调不减；`drawdown = peak - net` 为正值；阈值触发只告警不改变 `Phase`。
 
 ## 13. 范围边界
 
