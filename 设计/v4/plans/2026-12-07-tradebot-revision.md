@@ -32,7 +32,7 @@
 | P1 | SDK 跳过畸形行情帧并计数 | **已完成**：`MalformedFrameGuard` 只包住 decode，listener 异常仍向上抛；连续 100 帧升级为停止 SDK + `onError`；`malformedFrameCount()` 可读 | 190：SDK 全量 18 测试通过（1 skipped = live），新增 5 守卫用例 + 1 畸形帧用例 |
 | P2 | 出站发送不阻塞 poll 线程 | **已完成**：`submit*` 改为单次尝试 + 背压入队（`OutboundQueue`/`OutboundDrainer`），排空在 poll 迭代内、单次批上限 8；`Sent` 语义不变，新增 `Queued`；队列满返回 `NotSent` | 190：SDK 25 测试通过（含 7 个队列/排空用例） |
 | P3 | ORS 发布 `SessionEvent` | 全仓只有 `sendSession` 定义，无调用者 | ORS 在 `READY`/断开时发布；或删除 READY gate 改为 register 成功即启动（二选一定） |
-| P4 | `orderId` 当日续号 | `OrderIdAllocator` 每次从 0 开始，SDK 按 `clientId` 过滤回报 | 同日重启不重复分配；或启动时换 `clientId` 并确认 ORS 无在途单；orphan 可撤 |
+| P4 | 同日重启的订单归属 | **已完成**（对比权威后改方案）：SDK 增加 `ACCOUNT`/`CLIENT_ID` 两种过滤，默认 `ACCOUNT`（对齐权威 live 配置，旧单成交可见）；`(clientId, count)` 落盘支持续号；未知 orderId 进 orphan | 190：SDK 34 测试通过（新增 `ResponseFiltersTest`、`OrderIdStateStoreTest`） |
 | P5 | `CancelRejected` 的 reason | `OrsResponseEvent` 只有 `errorCode` | 设计改为按 `errorCode` 映射文本，字段改名 `errorMessage` |
 | P6 | `daily_init` 往返验证 | `tbadmin_agent` 解析器是否接受完整 header 未验证 | 190/agent 环境双向 round-trip（`010` §14-1） |
 
@@ -169,3 +169,15 @@ error: malformed response frame dropped（onResponse）
 | 设计 | `010` §5.4 明确 `eventId == null` 时成交必须 fail closed，不得兜底 |
 
 190 结果：SDK 26 测试通过；`access-sdk` 7 测试通过（此前 1 红）。
+
+## 10. P4 与权威的对比结论（2026-12-08）
+
+| 维度 | 权威 | 我们（修订前） |
+|---|---|---|
+| orderId 构成 | `clientId * 1e6 + 进程内计数`（`connector.h:362-372`） | 相同 |
+| clientId 来源 | 持久化 SHM ClientStore，每次注册自增（`shmmanager.h:512-516`） | ORS high-water 文件，每次注册自增 |
+| 重启后旧单回报 | live 配置用 `TICKERS_ON_ONE_ACCOUNT_FILTER`（按账户），**能收到** | SDK 硬编码按 clientId 过滤，**收不到** |
+| 启动对订单对账 | 公司 ORS 只查 instrument/position/account，**不查订单** | 相同（无查询接口） |
+| 未知订单 | 策略 `m_ordMap` 查不到 → 静默 | 设计为 orphan + 告警 |
+
+结论：权威没有解决这个问题，只是让旧单"可见但不管"；我们的过滤模式比它严格，反而把"可见"也丢了。修订后默认 `ACCOUNT`，与权威对齐；续号是权威没有、我们额外补的。

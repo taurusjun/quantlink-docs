@@ -80,6 +80,15 @@ PnL
 
 `AccessClient` 不判断订单属于哪条腿，也不维护策略账本。
 
+**回报归属过滤**：SDK 支持两种模式，语义对齐权威的 `RESPONSE_FILTER_TYPE`（`hftbase/Connector/include/connectorconfig.h:37-41`）：
+
+| 模式 | 接受的回报 | 用途 |
+|---|---|---|
+| `ACCOUNT`（默认） | 该账户的全部回报，包括 `orderId` 里带**上一进程 clientId** 的 | 对齐权威 live 配置（`sample.live.cfg:12`）；同日重启后旧单成交仍然可见 |
+| `CLIENT_ID` | 只接受本进程 clientId 的回报 | 同账户多客户端时隔离；重启后旧单不可见 |
+
+未知 `orderId` 的回报进入 orphan（§3.4），不猜归属。`ACCOUNT` 模式是默认值，因为本设计限定"一个账户 = 一个 ORS = 一个 TradeBot 进程"。
+
 ### 3.3 MarketDataRouter
 
 把 SDK 的 `MarketDataEvent` 按 `InstrumentId` 或 `symbol` 分发给订阅该合约的策略。  
