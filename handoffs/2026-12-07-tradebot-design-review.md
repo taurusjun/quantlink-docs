@@ -64,7 +64,8 @@ quantlink-fasttrade/docs/v4/2026-12-02-fasttrade-pairarb-skeleton-design.md  §1
 - `design-review-3` 复审 R1–R5：R1/R5 方向成立，R2 行号全对，**R3 错误**（"周期开头撤主动单"对 CROSS 是空操作）、R2/R4 夸大；新发现 11 处偏差。
 - 已核实并修订 R6–R16：四条对冲路径（`SendOrder` 尾部无条件 `Hedge()` 是主路径）、IOC 不可撤、`NORMAL` 停止补敞口到 0、流控门 int 截断缺陷、收盘 3 分钟路径、`pnl` 复刻 `GetRealPnl`、`perYield` 排除、启动敞口校验、撤单状态集。
 - S1–S5 也已补齐（2026-12-08）：§6.6 撤单退避（`cancelBackoffUntil`）+ 撤单拒绝按剩余量补记（`fillOnCancelReject`）；§6.7 RMS 限额 6 个错误码 → `rmsQtyCap` 折半并平仓；§6.5 `Resume`/`ReloadThresholds`，`STOPPED` 不再是终态，`Resume` 置 meta `dirty`；§9.7 回灌 runbook + 三个格式约束；测试补到 40 条。
-- 仍未做：P1–P6 平台能力；S5 的 agent 侧解析验证。
+- 第三轮评审（`design-review-4`，专审 S 系列）指出 20 处不精确 + 3 处连带冲突，已核实并修 R17–R27：退避单位毫秒、按单退避标为偏离、补记加 `quantity` 与确定性 `eventId`、cap 只截 `FLAT`、`RISK` 行重写、`FLAT` 软校验、`Resume` 残量表、`dirty` 生命周期、"交易日"定义、agent 三处解析器、runbook 改 hash 判据。
+- 仍未做：P1–P6 平台能力；S5 的 agent 侧解析验证（三处解析器分别测）。
 
 ## 未决问题
 
