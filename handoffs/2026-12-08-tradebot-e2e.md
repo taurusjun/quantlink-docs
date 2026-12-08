@@ -19,6 +19,14 @@ E2E_ROOT=/root/tbtest/e2e12 E2E_RUN_SECONDS=90 ./scripts/e2e-tradebot-simvenue.s
   -> PASS: E1 quote/fill/hedge/snapshot, E6 same-day refusal, E2 next-day round-trip (-1,1),
            E3 duplicate fill, E4 orphan
 同一脚本 e2e19 重跑 -> PASS（同样结果）
+
+# 用部署产物重跑（2026-12-08 21:35，安装后的 /opt/quantlink/current）
+TB_BIN=/opt/quantlink/current/fasttrade/bin/fasttrade-tradebot \
+SV_BIN=/opt/quantlink/current/simvenue/bin/sim-venue \
+E2E_ROOT=/root/tbtest/e2e-current E2E_RUN_SECONDS=90 ./scripts/e2e-tradebot-simvenue.sh
+  -> PASS（同一组断言）
+  e1-phase.log: quote_submitted 14, order.fill 2, duplicate_fill 2, hedge_submitted 1,
+                hedge.decision 1, snapshot.applied 1, quote_cancel 12
 ```
 
 单元测试：`tradebot` 130 tests（190，全绿）。

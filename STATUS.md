@@ -65,7 +65,7 @@
 M6 进展（2026-12-08）：按 `plans/2026-12-08-190-e2e-deployment.md` 在 190 起隔离环境（streamBase 19000）跑通"启动→注册→行情→报价"。E2E 期间发现并修复 6 个真实缺陷：distribution 缺 `--add-opens`、首次部署无 bootstrap、**策略发单未注册 `OrderRouter` 归属导致全部回报成 orphan**、重复撤单抛异常、SimVenue 行情流不跟随 `streamBase`、日志线程丢 `service/instance`。
 **E1/E2/E6 已通过**（2026-12-08，190 隔离环境，连续两次可重复）：报价→成交→对冲→停止→写入 `daily_init`，同日重启被拒、次日读回一致。E2E 期间又修掉 4 个缺陷：成交后的撤单拒绝导致策略失败、`consumedFor` 从不回写、全部策略失败时进程空转、SimVenue 回报缺 `eventId`（此前 24 笔成交被幂等规则丢弃）。详情见 `handoffs/2026-12-08-tradebot-e2e.md`。E3（重复帧幂等）、E4（孤儿回报）也已纳入脚本并通过；E5（背压）端到端未构造；SimNow 7x24 链路未使用。
 
-自包含构建/安装（2026-12-08）：`deploy.sh build` 在 190 上从零跑通（离线输入：`third_party/aeron-1.54.0.tar.gz` + `sbe-all-1.35.6.jar`），产出 `contract-1.0.0_simvenue-0.2.6_fasttrade-0.3.0_ors-v4_aeron-1.54.0_20261208T132826Z.tar.gz`；`deploy.sh install --with-observability` 已安装并切换 `/opt/quantlink/current`，安装后的 `fasttrade-tradebot --check` 通过，`quantlink-aeron` active，Grafana health `13.3.2`。
+自包含构建/安装（2026-12-08）：`deploy.sh build` 在 190 上从零跑通（离线输入：`third_party/aeron-1.54.0.tar.gz` + `sbe-all-1.35.6.jar`），产出 `contract-1.0.0_simvenue-0.2.6_fasttrade-0.3.0_ors-v4_aeron-1.54.0_20261208T132826Z.tar.gz`；`deploy.sh install --with-observability` 已安装并切换 `/opt/quantlink/current`，安装后的 `fasttrade-tradebot --check` 通过，`quantlink-aeron` active，Grafana health `13.3.2`；**并用安装后的 `current` 二进制重跑 E2E：E1/E2/E3/E4/E6 全部 PASS**。
 
 可观测性（2026-12-08）：190 的 Vector/VictoriaLogs 容器此前处于停止状态，已拉起；`vector.toml` 的 fasttrade 采集从 `*-supervisor.log` 扩大到 `*.log`（覆盖 `tradebot.log`）。用真实事件验证通过：`event:fasttrade.tradebot.config_checked` 在 VictoriaLogs（`127.0.0.1:9428`）可查，字段 `service/instance/event/type/level/schema_version` 均正确解析。Grafana 服务已启动，配置端口 3001（3000 被 dietitian-api 占用），启动时在装插件。
 
