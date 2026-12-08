@@ -204,8 +204,12 @@ record OrderIntent(
 ```java
 interface ExecutionCommandGateway {
     CommandOutcome submit(OrderIntent intent);
-    CommandOutcome cancel(ClientOrderId id);
+    CommandOutcome cancel(OrderRef ref);
 }
+
+/** 撤单需要 symbol/exchangeType/side/account，只有 id 构造不出 OrsCancelRequest。 */
+record OrderRef(ClientOrderId id, InstrumentId instrument, Side side,
+                PositionDirection direction, long filledQty) {}
 
 sealed interface CommandOutcome {
     record Sent(ClientOrderId id) implements CommandOutcome {}
@@ -219,6 +223,7 @@ sealed interface CommandOutcome {
 - 发送前注册到 `OrderRouter`；
 - `Sent` 只表示发送调用成功，不等于 ACK；
 - `NotSent` 表示本地/传输失败，订单未发出；
+- `cancel` 必须带 `OrderRef`：SDK 的 `OrsCancelRequest` 需要 `symbol/exchangeType/side`（`OrsCancelRequest.java:8-20`），只有 `clientOrderId` 无法构造；
 - 执行适配器不修改策略账本。
 
 ## 9. ExecutionEvent
@@ -239,13 +244,14 @@ sealed interface ExecutionEvent {
     record Canceled(
             UUID eventId, ClientOrderId id, Instant at) implements ExecutionEvent {}
 
+    // quantity 来自撤单回报的 Quantity，撤单拒绝按全成补记时需要（010 §6.6）
     record CancelRejected(
-            UUID eventId, ClientOrderId id,
-            long errorCode, String reason, Instant at) implements ExecutionEvent {}
+            UUID eventId, ClientOrderId id, long quantity,
+            long errorCode, String errorMessage, Instant at) implements ExecutionEvent {}
 
     record Rejected(
             UUID eventId, ClientOrderId id,
-            long errorCode, String reason, Instant at) implements ExecutionEvent {}
+            long errorCode, String errorMessage, Instant at) implements ExecutionEvent {}
 
     record Expired(
             UUID eventId, ClientOrderId id, Instant at) implements ExecutionEvent {}
@@ -268,6 +274,10 @@ sealed interface ExecutionEvent {
 - `clientOrderId` 只标识订单，不能作为成交级幂等键。
 
 `OrsResponse.eventId` 和 SDK `OrsResponseEvent.eventId` 已定义，类型为 UUIDv7。
+
+`errorMessage` 不是 SDK 字段：`OrsResponseEvent` 只有 `errorCode`（`OrsResponseEvent.java:9-22`），wire 也没有 `Reason`。所有 `errorMessage` 都是**由 `errorCode` 映射出的枚举文本**，映射表随实现提供，不允许在适配器里临时拼字符串。
+
+`Fill` 与 `CancelRejected` 的形状以 010 §8.1 为准（PairArb 的实际需求），两份文档必须逐字段一致。
 
 ## 10. 订单生命周期
 

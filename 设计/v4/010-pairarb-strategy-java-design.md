@@ -148,7 +148,7 @@ record FeeSchedule(
 | 参数组 | 至少包含 |
 |---|---|
 | `QuoteParams` | `alpha`、`beginPlace`、`longPlace`、`shortPlace`、`beginRemove`、`longRemove`、`shortRemove`、`bidSize`、`askSize`、`bidMaxSize`、`askMaxSize`、`maxSize`、`maxQuoteLevel`、`supportingOrders`、`fixSize`、`fadeTicks`、`avgSpreadAway`、`useInvisibleBook`、`useAheadPercent`、`aheadPercent`、`aheadSize` |
-| `HedgeParams` | `hedgeThreshold`、`slop`、`maxOpenHedgeOrders`、`minInterval` |
+| `HedgeParams` | `hedgeThresholdLots`、`slop`、`maxOpenHedgeOrders`、`minInterval`；**实际阈值 = `hedgeThresholdLots * max(size, bidSize, askSize)`**（权威 `PairwiseArbStrategy.cpp:130-131`），不是裸数量 |
 | `RiskParams` | `rejectLimit`、`maxDrawdown`、`staleAfter` |
 | `SessionParams` | `endTime`、`endTimeAgg` |
 
@@ -156,7 +156,7 @@ record FeeSchedule(
 
 ```java
 final class PairArbStrategy {
-    void onStart(DailySnapshot snapshot, SessionState session);
+    void onStart(StrategyStartContext ctx);   // 与 009 §5 一致；snapshot/day/session 都在 ctx 里
     void onMarketData(MarketDataEvent event);
     void onExecutionEvent(ExecutionEvent event);
     void onTimer(TimerEvent event);
@@ -165,7 +165,7 @@ final class PairArbStrategy {
 }
 ```
 
-运行时适配器把 009 的事件转成这些入口；009 的 `Strategy` SPI 修订另立文档。  
+运行时适配器把 009 的事件转成这些入口；签名以 009 §4/§5 为准，010 不另立一套。  
 `PairArbStrategy` 持有 `ExecutionCommandGateway`，`LegLedger` 不直接调用网关。
 
 ### 4.3 LegLedger 契约
@@ -223,14 +223,15 @@ asks: List<PriceLevel>
 
 SDK 固定解码 20 个槽位；`validBids/validAsks` 是有效前缀，尾部不保证为 0，可能是上一次的旧值。深度计算必须使用 `validBids/validAsks`，不要用 `bids.size()` 判断有效档数。
 
-策略入口校验：
+**`validBids/validAsks` 的越界校验由 SDK 负责，不在策略层**：`MarketDataEvent` 的紧凑构造器已经校验 `0 <= validBids <= bids.size()` 并抛 `IllegalArgumentException`（`MarketDataEvent.java:35-44`），策略永远收不到非法事件。当前 SDK 的 `pollLoop` 把整个 `while` 包在一个 `catch` 里（`OrsClient.java:186-213`），一帧畸形行情会**终止整条 poll 线程**——这是 P1 要修的平台缺陷，不是策略能兜住的。
+
+因此策略只做「语义有效性」检查（价格、深度、时间戳），不做结构校验：
 
 ```text
-0 <= validBids <= bids.size()
-0 <= validAsks <= asks.size()
+bidPx[0] <= 0 或 askPx[0] <= 0        -> 本周期跳过
+bidPx[0]/askPx[0] > MAX_DOUBLE_VALUE  -> 本周期跳过
+leg 的 validBids/validAsks == 0        -> 该腿深度价无效（沿用 SDK 已校验的值）
 ```
-
-不满足则行情无效。
 
 权威数据检查：
 
@@ -329,7 +330,7 @@ createdAt / updatedAt / terminalAt
 `offset` / `PositionDirection` 只作**审计意图**，不是控制位：公司 ORS 用自己维护的合约持仓（`SetCombOffsetFlag`，`orsChina src/ORSServer.cpp:488-540`）推导 Open / Close / CloseToday，请求里的 direction 不参与决策（`tb_origin` 的 C++ 侧也从不设置 `PosDirection`）。因此：
 
 - `QUOTE_LEG_A` / `HEDGE_LEG_B` / `FLAT` 与 `PositionDirection` 的对应关系仅用于归属与审计，不能假设"发 CLOSE 就是平仓"；
-- `FLAT` 的语义是"请求把策略账本净仓打到 0"，发单前校验 `netQty != 0` 且 `qty == |netQty|`，回报后校验 `netQty == 0`，否则 `FAILED` + 告警；
+- `FLAT` 的语义是"请求把策略账本净仓打到 0"；量只要求 `qty <= |netQty|`（RMS 限额会进一步截断，§6.7），是否平净以回报后的净仓为准，未归零走有限重试（§7.1），不再在这里做 `qty == |netQty|` 的硬校验；
 - 上期所的平今/平昨由 ORS 决定，策略不复刻。
 
 终态：
@@ -419,15 +420,24 @@ ORPHAN    未知订单，记事实并告警
 ```java
 final class Position {
     private long netQty;
-    private double avgPrice;
+    private double avgPrice;          // 净仓均价（展示/风控用）
+    private double buyPrice;          // 买入侧累计均价（权威 m_buyPrice）
+    private double sellPrice;         // 卖出侧累计均价（权威 m_sellPrice）
+    private long buyQty;              // 买入侧未平量
+    private long sellQty;             // 卖出侧未平量
+    private double realizedAtFlat;    // 权威 m_realisedPNL（平仓已实现，毛额）
 
     long netQty();
     double avgPrice();
+    double buyPrice();
+    double sellPrice();
     RealizedDelta applyFill(Side side, long qty, double price);
 }
 ```
 
-`Position` 构造时持有 `InstrumentSpec`/`multiplier`，`applyFill` 不再每次传 multiplier。
+买卖双侧均价不是冗余：`daily_init` 的 `px1/px2` 与 `pnl` 列都要用它（权威 `PairwiseArbStrategy.cpp:1117-1119`、`ExtraStrategy.cpp:627-636`），而 `avgPrice` 在净仓为 0 时无意义。`Position` 构造时持有 `InstrumentSpec`/`multiplier`，`applyFill` 不再每次传 multiplier。
+
+`DailySnapshot` 相应增加 `legABuyPrice/legASellPrice/legBBuyPrice/legBSellPrice`，否则 `px1/px2` 与 `pnl` 写不出来。
 
 成交方向：
 
@@ -528,17 +538,21 @@ leg B 不被动报价。leg B 只在对冲时发 `LIMIT + OrderDuration.IOC`。
 ```text
 1. SetThresholds()：按 leg A 净仓算 place/remove
 2. 遍历两腿 ordMap，对 CROSS/MATCH 调 SendCancelOrder
-   —— 意图是撤未成交对冲单，但 SendCancelOrder 对 CROSS 直接 return false
-      （ExecutionStrategy.cpp:1767-1770），而本策略所有主动单都是 CROSS，
-      所以这一步实际是空操作。新系统不撤 IOC 单，靠 IOC 自终结。
+   —— 这段是空操作，但原因不是"所有单都是 CROSS"：
+      leg A 的报价单是 STANDARD（:335/:392 传入的 ordType），根本不被这个条件选中；
+      leg B 的对冲单确实是 CROSS，但 SendCancelOrder 对 CROSS 直接 return false
+      （ExecutionStrategy.cpp:1767-1770）。两者叠加 = 净效果为空。
+      新系统不撤 IOC 单，靠 IOC 自终结。
 3. calculate_vwap_px()：算两腿深度价
 4. 撤 leg A 过期 quote：判据用深度价，状态 ∈ {NEW_CONFIRM, MODIFY_CONFIRM, MODIFY_REJECT}
    （不是 ACKED/PARTIALLY_FILLED；权威部分成交仍是 NEW_CONFIRM）
 5. 任一腿 bidPx[0]/askPx[0] == 0 -> 直接 return（`:275-276`）
    —— 该周期不再报价、不对冲，`m_agg_repeat` 也不清零（尾部代码没执行到）
 6. 逐档报价
-7. 周期末：hedgeRepeat = 0，然后无条件调用 Hedge()（见 §6.2 路径 1）
+7. 周期末：hedgeRepeat = 0，然后调用 Hedge()（见 §6.2 路径 1）
 ```
+
+**整段的门**：第 4–7 步都在 `bidPlace/bidRemove/askPlace/askRemove != -1` 之内（`:247`）。四个派生阈值任一为 -1 表示该策略未配置报价，整段跳过——**包括周期末的 `Hedge()`**。所以"周期末无条件对冲"的准确表述是"未被禁用、且未被零价早退的周期"。
 
 leg B 的深度价不是成交量加权 VWAP，而是权威 `calculate_vwap_px()` 的语义：
 
@@ -779,7 +793,7 @@ exposure =
                     （:756-763，发生在 check 之前，不属于 check）
                  2. check 置真：任意腿的 TRADE_CONFIRM，或 leg B 的 CANCEL_CONFIRM（:767-775）
                  3. check 成立后二选一：
-                      |exposure| >= hedgeThreshold（默认 0） -> 对冲
+                      |exposure| >= hedgeThresholdQty（= hedgeThresholdLots * max(size,bidSize,askSize)，默认 0） -> 对冲
                       exposure != 0 且 now - lastHedgeAt >= minInterval(10ms) -> 对冲
 
 路径 3（停止等待）：waiting-stop 期间每笔成交后按 Exposure() 补到 0（:529-567，见 §7.1）
@@ -885,15 +899,13 @@ ForceFlat(scope)           -> 可选：单腿/双腿强平（等价权威信号 
 
 | 状态 | 权威 `HandleSquareON` | 本设计 |
 |---|---|---|
-| `m_aggFlat` | 不清 | 保留，除非配置 `resumeClearsAggFlat=true`。清掉会让所有被动单变成 CROSS 追价 |
+| `m_aggFlat` | 不清 | 保留，除非配置 `resumeClearsAggFlat=true`。它决定 `HandleSquareoff` 的吃价方向与 `SendNewOrder` 的 CROSS 标记（`ExtraStrategy.cpp:215`），清掉等于把"正在收尾"改成"正常报价" |
 | `m_rmsQty` | 不清 | 保留（§6.7），`resetRmsCapOnResume` 默认 false |
 | `rejectCount` | 不清（`:441/:483` 的 200 阈值仍在） | 保留；`Resume` 前若已超阈值，先告警并回 `HOLDING`，避免恢复即停 |
 | 撤单退避槽位 | 不清 | **清**——退避是时间窗口语义，跨过停止没有意义 |
 
-- `ReloadThresholds` 的权威实现只重读 `model` 文件的数值（`TradeBotUtils.cpp:2382-2426`），**不重算派生阈值**（`SetThresholds` 只在构造时调用），文件打不开直接 `exit(1)`。本设计：
-  - 只重读数值，派生阈值（place/remove、库存偏斜）由策略自己重算；
-  - 失败时拒绝本次重载并告警，保留旧值，不 `exit`；
-  - 两者都是相对权威的修正，需标注。
+- `ReloadThresholds` 的权威实现只重读 `model` 文件的数值（`TradeBotUtils.cpp:2382-2426`），**不重算派生阈值**；但派生阈值本身每个报价周期都会被 `SetThresholds()` 重算（`PairwiseArbStrategy.cpp:226`），所以重载后下一周期自然生效。设计上显式重算一次，是为了让生效时点确定、可测试，而不是补一个权威缺失的行为。
+- 权威在文件打不开时直接 `exit(1)`；本设计改为拒绝本次重载 + 告警 + 保留旧值，这是**刻意偏离**（一处进程退出会连带所有策略）。
 - `STOPPED` 不再是终态；但 `FAILED` 仍是终态，只能人工重启。
 
 ### 6.6 撤单退避与撤单拒绝
@@ -912,14 +924,14 @@ ForceFlat(scope)           -> 可选：单腿/双腿强平（等价权威信号 
 
 其他订单撤单**不清槽**，所以权威只能记住最后一单——第三个订单被拒后，第一单的抑制记录就丢了。
 
-`CANCELREQ_PAUSE` 的单位是**毫秒**，不是秒：配置值 `atoi(value) * 1000000`（`TradeBotUtils.cpp:2878-2879`），而时钟是纳秒（`Watch.hpp:6` 的 `MINTIMEINCREMENT = 1000000000`）。配置写 `5` 等于 5ms。
+`CANCELREQ_PAUSE` 的单位是**毫秒**，不是秒：配置值 `atoi(value) * 1000000`（`TradeBotUtils.cpp:2878-2879`），而时钟是纳秒（`ExecutionStrategy.h:18-19` 的 `NANOS_PER_MILLI/NANOS_PER_SEC`）。配置写 `5` 等于 5ms。
 
 **本设计按订单记录**（`Order.cancelRejectAt`），这是对权威的**刻意偏离**：权威单槽位会丢掉更早订单的抑制记录，按单记录是它的严格超集，只补抑制、不放行。三条守卫必须同时成立：
 
 ```text
 1. 窗口从"收到 CancelRejected 的时刻"起算，且用严格 > 比较
 2. 订单已终态（FILLED/CANCELED/REJECTED/EXPIRED）不写退避
-3. EXITING 的 CANCEL 阶段豁免退避，但强制撤有限次（避免永不收敛）
+3. EXITING 的 CANCEL 阶段豁免退避，但强制撤有限次（避免永不收敛）——这条是**设计新增**，权威没有豁免，停止时同样受退避限制
 ```
 
 其余语义照权威：
@@ -981,16 +993,21 @@ E_RMS_TOTAL_POSITION_IN_LOTS_FIRMLEVEL
 
 触发后的实际动作（权威只置标志，不发单）：
 
+权威实际只做两件事：置 `m_aggFlat / onExit / onCancel / onFlat`（`:1083-1087`），以及把 `m_rmsQty` 折半。**它不撤单、不直接平仓**：`SetTargetValue` 因 `!m_onFlat` 门停发新单（`ExecutionStrategy.cpp:464`），仓位留在场内。
+
+常见误读是"由 `CheckSquareoff → HandleSquareoff` 收尾"。这条路在 PairArb 里**不可达**：`CheckSquareoff` 唯一的调用点是基类 `MDCallBack:809`，而 `PairwiseArbStrategy` 覆写了 `MDCallBack`（`:839`）且没有调用基类，全文件也搜不到 `CheckSquareoff`（`ExtraStrategy` 里的调用被注释）。
+
+因此本设计的 `EXITING(RISK)` + `FLATTEN` 是**修正权威的不可达路径**，不是"对齐权威"：
+
 ```text
-置 m_aggFlat / onExit / onCancel / onFlat（:1083-1087）
-  -> 停止报价
-  -> 平仓由 CheckSquareoff:2365 -> HandleSquareoff 完成，
-     平仓量 = min(|netPos|, rmsQtyCap)，**可能需要多轮才平完**
-  -> 若 leg B 被拒触发 ShouldFlat:689-716 -> Flat()，同样受 cap 截断
+1. 撤两腿全部未成交单
+2. 按 min(|netQty|, rmsQtyCap) 分批平仓，净仓归零或轮次耗尽为止
+3. 轮次耗尽 -> FAILED + 告警
+4. 平仓单同样受 cap 截断，所以"cap 绑定时不是一次性平完"
 告警只发一次（m_aggFlat == false 门控）；若 m_aggFlat 已被收盘/时限路径先置真，本次告警会被吞
 ```
 
-本设计把这条路径映射为 `EXITING(RISK)` + `FLATTEN`，并明确"cap 绑定时不是一次性平完"：`FLATTEN` 要按 `min(|netQty|, cap)` 分批发，直到净仓归零或轮次耗尽；轮次耗尽 → `FAILED` + 告警。
+`cap == 0` 的处理：权威里 0 是"未设置"哨兵（`ExtraStrategy.cpp:605`），首次触发会用 `|netQty|` 覆盖；若触发时净仓恰为 0，`cap` 保持 0，`qty = min(0, 0) = 0` 不会发单——这种情况本来也不需要平仓，直接 `SNAPSHOT`。
 
 ## 7. 状态机
 
@@ -1021,11 +1038,13 @@ enum StopReason {
 }
 ```
 
+`HEDGING` 是**标记型子状态**，不是互斥相位：权威 `SendOrder` 在同一个周期里既报价又对冲（`:204-410`），没有「进入对冲就停报价」的阶段。它的作用只是让健康状态与日志能表达「当前有敞口」，不承担门控职责。
+
 | 当前 | 进入条件 | 允许动作 | 退出 |
 |---|---|---|---|
 | `BOOTSTRAPPING` | `onStart` 应用 `DailySnapshot` | 只恢复状态，不发单 | 成功 `QUOTING`；失败 `FAILED` |
-| `QUOTING` | 无重大敞口，行情有效 | leg A 报价；处理回报 | leg A 成交 -> `HEDGING`；风控暂停 -> `HOLDING`；停止 -> `EXITING` |
-| `HEDGING` | leg A 有成交/敞口超阈值 | 只发 leg B 对冲/撤单 | 敞口低于阈值 -> `QUOTING` 或 `HOLDING`；风控 -> `EXITING` |
+| `QUOTING` | 行情有效、未停止 | leg A 报价；处理回报；允许同时发 leg B 对冲 | 风控暂停 -> `HOLDING`；停止 -> `EXITING` |
+| `HEDGING` | 存在未对冲敞口（`hedgeInFlight > 0` 或 `|exposure| > 0`） | **仍继续 leg A 报价**，并允许发 leg B 对冲/撤单 | 敞口归零 -> `QUOTING`；风控 -> `EXITING` |
 | `HOLDING` | 已对冲仓位存在，报价被暂停 | 不新增报价；只处理回报/撤单 | 风控解除 -> `QUOTING`；停止 -> `EXITING` |
 | `EXITING` | 停止/收盘/风控 | 按 `StopStage` 撤单、对冲、平仓、快照 | 快照成功 -> `STOPPED`；失败 -> `FAILED` |
 | `STOPPED` | 快照成功 | 只处理回报/控制事件，不发新单 | `onControl(Resume)` -> `QUOTING`（meta 置 `dirty`）；`FAILED` 才是终态 |
@@ -1040,7 +1059,7 @@ enum StopReason {
 | `NORMAL` | `CANCEL -> HEDGE-to-zero -> SNAPSHOT` | 无 | 权威 `HandleSquareoff:1036-1049`：`Exposure()==0 && !HasUnTradedOrder()` 才直接保存；否则置 `m_wating_stop` + 撤单，之后每笔成交后按 `Exposure()` 补到 0，归零才保存（`:529-567`） |
 | `SPREAD_AWAY` | `CANCEL -> SNAPSHOT` | 无 | 权威行为：撤单、保存、停策略；不平仓 |
 | `RISK` | `CANCEL -> SNAPSHOT` | `+ FLATTEN` | 两条权威路径都置 `onFlat/onCancel`，都能经 `CheckSquareoff:2365 -> HandleSquareoff` 撤单+平仓（该函数无 `m_Active` 门）。差别只有两点：① reject>200 时 `m_Active=false`，不再报价/追平；② RMS 限额路径的平仓量被 `m_rmsQty` 截断，可能多轮才平完（§6.7） |
-| `LEG2_REJECT` | `CANCEL -> FLATTEN(leg A) -> SNAPSHOT` | 无 | 权威 `Flat()` 先撤两腿全部单、再按 `Exposure()` 平 leg A，且不等确认 |
+| `LEG2_REJECT` | `CANCEL -> FLATTEN(leg A) -> SNAPSHOT` | 无 | 权威 `Flat()` 先撤两腿全部单、再按 `Exposure()` 平 leg A，**之后策略继续报价**（`m_Active` 仍为真）。本设计选择「单次 leg B 拒绝即停止策略」，比权威保守——标注为**设计偏离** |
 | `END_OF_DAY` | `CANCEL -> SNAPSHOT` | `+ HEDGE` | 权威 3 分钟路径（`:982-1019`）：撤全部未成交单；无挂单且净仓≠0 时 `m_Active=false` **停报价、留敞口**，累计 10 次后强制保存并告警 `strategy pos uneven`。没有"准备对冲" |
 
 
@@ -1055,7 +1074,7 @@ enum StopReason {
 - 快照失败重试有限次，仍失败 -> `FAILED`，不进入 `STOPPED`；
 - 停止不等撤单确认就写快照，视为错误；
 - `STOPPED` 后收到成交（`ORSCallBackDeactive:476-511`）：
-  - 权威行为：按该笔回报的 `Quantity`（不是 `|netQty|`）发对手方向 `CROSS`，价格 = 对手腿 BBO ∓ `1*SLOP*tick`；**不更新 `m_netpos`、不写快照、无拒绝判定**（拒绝只落日志，`:444`）；且只对仍留在 `ordMap` 的订单生效，已全成移除的迟到成交只打日志（`:489-494`）；
+  - 权威行为：按该笔回报的 `Quantity`（不是 `|netQty|`）发对手方向 `CROSS`，价格 = **该腿**对手方向盘口 ∓ `1*SLOP*tick`（权威 `:458-467`：成交方向为卖则用 `askPx[0]+slop`，为买则用 `bidPx[0]-slop`）；**不更新 `m_netpos`、不写快照、无拒绝判定**（拒绝只落日志，`:444`）；且只对仍留在 `ordMap` 的订单生效，已全成移除的迟到成交只打日志（`:489-494`）；
   - 新系统在此之上**新增**可靠性语义（明确标为设计新增，不是权威行为）：先修正 `Fill/Position/PnL`，再写一份修正快照；按 `|netQty|` 发反向单；反向单被拒或超时 -> `FAILED` + 告警；
   - 状态保持 `STOPPED`，不回到 `QUOTING`。
 
@@ -1096,20 +1115,27 @@ clientOrderId -> strategyId
 
 ### 8.1 回报事件
 
+形状与 009 §9 **逐字段一致**（本节是 PairArb 视角的用法，定义以 009 为准）：
+
 ```java
 sealed interface ExecutionEvent {
     UUID eventId();
-    record Ack(ClientOrderId id, UUID eventId, Instant at) implements ExecutionEvent {}
-    record Fill(Fill fill) implements ExecutionEvent {
-        public UUID eventId() { return fill.eventId(); }
-    }
-    record Canceled(ClientOrderId id, UUID eventId, Instant at) implements ExecutionEvent {}
-    record CancelRejected(ClientOrderId id, UUID eventId, long quantity,
-                          long errorCode, String reason, Instant at) implements ExecutionEvent {}
-    record Rejected(ClientOrderId id, UUID eventId, long errorCode, String reason, Instant at) implements ExecutionEvent {}
-    record Expired(ClientOrderId id, UUID eventId, Instant at) implements ExecutionEvent {}
+
+    record Ack(UUID eventId, ClientOrderId id, Instant at) implements ExecutionEvent {}
+    record Fill(UUID eventId, ClientOrderId id, long qty, double price, Instant at)
+            implements ExecutionEvent {}
+    record Canceled(UUID eventId, ClientOrderId id, Instant at) implements ExecutionEvent {}
+    record CancelRejected(UUID eventId, ClientOrderId id, long quantity,
+                          long errorCode, String errorMessage, Instant at)
+            implements ExecutionEvent {}
+    record Rejected(UUID eventId, ClientOrderId id, long errorCode, String errorMessage,
+                    Instant at) implements ExecutionEvent {}
+    record Expired(UUID eventId, ClientOrderId id, Instant at) implements ExecutionEvent {}
 }
 ```
+
+- `quantity` 只在 `CancelRejected` 上有意义：来自撤单回报的 `Quantity`，用于 §6.6 的按全成补记；SDK 的 `OrsResponseEvent.quantity` 是 `int`，适配器需显式宽化，越界按 I1 拒绝。
+- `errorMessage` 不是 SDK 字段，必须由 `errorCode` 映射（§9 同一约定），不允许拼字符串。
 
 | ORS wire 事件 | 领域事件 |
 |---|---|
@@ -1122,7 +1148,9 @@ sealed interface ExecutionEvent {
 
 `eventId` 是 ORS 在创建事件时生成一次的 UUIDv7；同一事件重发复用同一个 `eventId`。
 
-`NEW_ORDER_FREEZE`、`MODIFY_ORDER_CONFIRM/PENDING/REJECT` 当前不支持，收到即 `FAILED` 并告警。
+未列出的 `ResponseType` 一律"记录 + 告警 + 忽略"，**不置 `FAILED`**，避免一个边角事件杀掉整个策略。需要显式列出、但当前未映射的至少有：`CANCEL_ORDER_PENDING`、`ORDERS_PER_DAY_LIMIT_WARNING`、`STOP_LOSS_WARNING`、`NULL_RESPONSE`。
+
+`NEW_ORDER_FREEZE`、`MODIFY_ORDER_CONFIRM/PENDING/REJECT` 当前不支持，收到即 `FAILED` 并告警（这条是刻意的 fail-closed，与上面"未列出"不同）。
 
 ### 8.2 健康状态
 
@@ -1242,7 +1270,8 @@ avgPx        = SpreadState.ewma
 baseName1/2  = InstrumentSpec.legacyBaseName
 ytd1         = legA.netQty
 ytd2         = legB.netQty
-px1/px2      = legA/legB.avgPrice
+px1/px2      = legX.netQty > 0 ? legX.buyPrice : legX.sellPrice
+               （权威 `:1117-1119`；净仓为 0 时权威仍写 sellPrice，不是 0）
 max_pnl      = Carry.peakPnl
 pnl          = Carry.pnl + legA.snapshotRealized + legB.snapshotRealized
 ```
@@ -1259,7 +1288,7 @@ pnl          = Carry.pnl + legA.snapshotRealized + legB.snapshotRealized
 - `2day` 语义未与 `tbadmin_agent` 确认前，相加可能重复计仓；因此先 fail closed，确认后再改为"相加并归一化重写"。
 - `pnl` 不含未实现，且必须按权威 `ExtraStrategy::GetRealPnl()`（`ExtraStrategy.cpp:627-636`）复刻，不能简单用 `realized - fees`：
   - **该腿净仓为 0 时直接返回 0**——当日已实现与费用整体丢弃；
-  - 非 0 时 = `realisedPNL + qty*(sellPrice - buyPrice)*multiplier - fee`，其中 `qty = net>0 ? sellQty : buyQty`，`fee` 含双边 perContract；
+  - 非 0 时 = `realizedAtFlat + qty*(sellPrice - buyPrice)*multiplier - fee`，其中 `qty = net>0 ? sellQty : buyQty`，`fee = (buyExchTx*buyPrice + sellExchTx*sellPrice)*qty*multiplier + (buyExchContractTx+sellExchContractTx)*qty`（`ExtraStrategy.cpp:631-635`）；
   - 该公式不区分 `perYield`（本设计已排除 perYield）。
 - 直接写 `realizedNet` 会让跨日基准漂移：空仓日会把当日盈亏清零，次日回撤起点错误。
 - 下一日未实现由恢复后的均价和盘口重算。
@@ -1323,14 +1352,17 @@ dirty          Resume 后置真：快照已被后续交易超越，下次启动�
 | 全部匹配 | 正常交接 | 启动，`onStart` 成功后回写 `consumedFor` |
 
 - 绝不自动用 DB 覆盖文件；只提供显式运维命令 `--restore-from-db`（需人工确认）。
-- 文件损坏但 meta 完好时，允许读 `.prev` 并重新校验 hash；`.prev` 也不匹配则 fail closed。
+- `.prev` 只用于人工取证，**不参与自动恢复**：它的 hash 不在任何 meta 里，无法校验；自动读它会变成"用一份没有校验的快照开机"。
+- 文件损坏且 meta 完好时，唯一出口是 `--restore-from-db` 或人工修复后 `--resign`。
 
 ### 9.6 DB 审计
 
 ```text
 auditAsync(snapshot):
-  UPDATE tbhft_strategy SET posdetail = S WHERE ...
-  要求 affected rows = 1
+  UPDATE tbhft_strategy SET posdetail = S
+   WHERE type = 'TB_PAIR_STRAT' AND sid = <strategyId>
+     AND instrument = <legABaseName> AND instrument2 = <legBBaseName>
+  要求 affected rows = 1（0 行 = 该策略未在库中登记，按失败处理）
   失败 -> 指数退避重试（30s/1m/2m/...，上限 10 分钟）
        -> health.auditBehind = true，写 AUDIT_PENDING.<sid> 标记
        -> 耗尽 -> P1 告警；策略保持 STOPPED（文件已正确，不需要 FAILED）
@@ -1346,9 +1378,8 @@ auditAsync(snapshot):
 已核实的行为：
 
 ```text
-admin.cpp:1721-1723   ofstream 截断写 path + "/data/daily_init." + sid，内容就是 posdetail
-admin.cpp:3307        posdetail 先 trim 再补一个 "
-"
+tbadmin_agent/admin.cpp:1718-1723   ofstream 截断写 path + "/data/daily_init." + sid，内容就是 posdetail
+tbadmin_agent/admin.cpp:3277        posdetail 先 trim 再补一个换行符
 PairwiseArbStrategy.cpp:1102-1133   文件与 DB 用同一个 ss.str()，因此字节一致
 ```
 
@@ -1364,7 +1395,7 @@ PairwiseArbStrategy.cpp:1102-1133   文件与 DB 用同一个 ss.str()，因此�
 
 | 位置 | 切分方式 | 约束 |
 |---|---|---|
-| `admin.cpp:3324-3344` | `split(posdetail,'\n')`，再 `split(trim(line),' ')` | 段数 ≥ 3（尾随换行必须存在）；header 与数据行**列数严格相等**；列分隔必须是**单个空格** |
+| `tbadmin_agent/admin.cpp:3323-3344` | `split(posdetail,'\n')`，再 `split(trim(line),' ')` | 段数 ≥ 3（尾随换行必须存在）；header 与数据行**列数严格相等**；列分隔必须是**单个空格** |
 | `hft_manager.py:140-141` | `split('\n')` 后 `.split()`（任意空白） | 只需 ≥ 2 段；`range(len(vec1))` 取 `vec2[i]`，数据行**短于** header 直接 IndexError |
 | `hft_manager.py:225-226` | `.split(' ')`（字面单空格） | 双空格会产生空列、逐列错位，且不报错 |
 
@@ -1440,7 +1471,7 @@ PairwiseArbStrategy.cpp:1102-1133   文件与 DB 用同一个 ss.str()，因此�
 13. `SPREAD_AWAY` 只 `CANCEL -> SNAPSHOT`，不平仓。
 14. leg A 成交 -> leg B 对冲 -> 敞口归零 -> 回到 `QUOTING`。
 15. leg B 非流控拒绝 -> 平 leg A -> 快照。
-16. 正常停止保留已对冲 spread，风险停止平仓。
+16. 停止路径默认值：`NORMAL` 补敞口到 0；`LEG2_REJECT` 平 leg A；`RISK` 按配置决定是否平仓；`END_OF_DAY` 不补敞口。
 17. 停止时所有订单终态后才写快照；文件写或校验失败进入 `FAILED`，且旧文件保持原样。
 18. `daily_init` 写出后能读回同样的净仓、均价、EWMA、carry、峰值；meta 的 `seq/sha256` 与文件一致。
 19. 写入过程中崩溃（文件已替换、meta 未提交）：下次启动按 hash 失配 fail closed，不进入 `QUOTING`。
@@ -1448,9 +1479,9 @@ PairwiseArbStrategy.cpp:1102-1133   文件与 DB 用同一个 ss.str()，因此�
 21. 盘中重启：`meta.consumedFor == 今天` 时拒绝自动启动。
 22. 文件被旧 `posdetail` 回灌后 hash 失配，启动被拦住。
 23. `auditAsync` 失败：策略仍 `STOPPED`、`auditBehind=true`、`AUDIT_PENDING` 存在；恢复后标记清除。
-24. 4 费率：买卖费率不同、`perYield` 两种模式下 `fee` 与 `pnl` 与权威公式一致；开仓也计费。
+24. 4 费率（仅非 perYield）：买卖费率不同时 `fee` 与 `pnl` 与权威公式一致；开仓也计费；`perYield=true` 启动失败。
 25. 停止路径默认值：`RISK`/`END_OF_DAY` 不主动平仓/对冲；`LEG2_REJECT` 只平 leg A。
-26. 周期末无条件对冲：任意报价周期结束都调用一次 `Hedge()`，不经过阈值、`10ms`、流控门。
+26. 周期末对冲：**未被零价早退、且四个 place/remove 阈值未全为 -1** 的周期，结束时都会调用一次 `Hedge()`，不经过阈值、`10ms`、流控门。
 27. 回调路径：`check` 由任意腿 `TRADE_CONFIRM` 或 leg B `CANCEL_CONFIRM` 置真；leg A 全成走早退；阈值或 `10ms` 二选一。
 28. **IOC 不可撤**：策略不对 CROSS/IOC 单发撤单；上一周期未成交的对冲单由 IOC 自然终止，不产生撤单请求。
 29. 报价触发源：leg B tick 也触发报价周期，但不更新 `spread.ewma`；`bidPx[0]/askPx[0]` 无效的周期直接返回且不清零 `hedgeRepeat`。
@@ -1474,7 +1505,7 @@ PairwiseArbStrategy.cpp:1102-1133   文件与 DB 用同一个 ss.str()，因此�
 - 行情使用 SDK 的 20 档盘口；leg A 按 `maxQuoteLevel=3` 逐档报价，leg B 深度价用 `FIX_SIZE`/`FADE_TICKS`；`quantAhead` 用聚合盘口估算，真实逐单排队位置不复刻。
 - 多配对、跨品种对冲比率、动态配对不在本设计。
 - 交接依赖 `daily_init.<sid>.meta` 旁挂文件（`forTradingDay`/`seq`/`sha256`/`consumedFor`），不修改 `daily_init` 的 header 与列序；meta 缺失视为迁移首日。
-- 崩溃恢复不在本设计；盘中崩溃按人工对账处理，`meta.consumedFor` 用于识别这种情况。
+- 本设计**不做状态恢复**，但做崩溃检测：盘中崩溃靠 `meta.consumedFor` 识别，下次启动拒绝自动运行，转人工对账。
 - 支持 `Stop` / `Resume` / `ReloadThresholds` 三个控制事件；`Resume` 只恢复内存状态，不重读 `daily_init`，并把 meta 的 `dirty` 置真。
 - 009 的共享 SPI 修订在后续文档进行，010 只定义 PairArb 的领域模型。
 
