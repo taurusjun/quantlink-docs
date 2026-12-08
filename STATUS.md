@@ -84,6 +84,8 @@ ORSServer::ProcessRequest               ← Aeron poll 线程
 
 **2026-12-08 23:35 对齐公司 ORS**：`RmsError`/`RmsWarning` 本来就实现了（构造响应 + `transport_.sendResponse` + `ors.rms.error`），但从未注册信号。已在 `initRmsImpl` 后注册两个回调（`2529023`），编译+安装通过，重跑：ORS 存活、无 crash 文件。**回调已用违规单验证生效**（2026-12-08 23:38）：把 `bidSize/askSize` 调到 100 触发 RMS 限制，日志出现 4 条 `ors.rms.error`，样本 `order_id=25000009 error_code=100107`（= `E_RMS_TOTAL_ORDERS_PER_TRADE_LIMIT_BREACHED` "Total Order Per Second Limit breached"），ORS 存活、无 crash。RMS 链路（检查 → 信号 → 拒绝响应 → 结构化日志）闭环。
 
+**长测（2026-12-08 23:41，285s，正常报价参数）**：TradeBot 36 笔报价/32 笔撤单，**0 成交**；ORS 侧 45 submitted、28 accepted、**77 rejected、72 条 `ors.rms.error`** —— RMS 大量拒单是成交不了的主因，需查 `prod.china.rms.xml` 是否覆盖 `ag2612/ag2706`（很可能规则只配了别的合约/品种）。另外停止时出现 `fasttrade.tradebot.stop_timeout`，且 TB 侧未观察到 `fasttrade.order.rejected` 事实（B 已实现，但本轮未见），需确认拒绝响应是否被当成 orphan 或映射漏了。
+
 **早期记录（保留）**：**ORS 崩溃（2026-12-08 22:00:39）**：下单/撤单跑完后 ORS 段错误退出（supervisor 记录 `Segmentation fault (core dumped)`，退出码 139），崩溃前日志无 ERROR/WARN，系统未开启 core 收集，暂无可用的 backtrace。这是继续验证"成交→对冲"的阻塞项。日志现状评估：够还原"何时崩、崩前有哪些委托"，**不够定位崩溃点**（无 signal handler、无 core、无最后报文上下文、无心跳）——补齐建议见 `plans/2026-12-08-ors-crash-observability.md`。
 
 **委托路径已验证**（2026-12-08 夜盘）：发现并修复配置缺陷——`ors.cfg` 用的是单数 `INSTRUMENT`，而代码只读复数 `INSTRUMENTS`，导致白名单为空、ORS 订阅全市场（817 条 subscribe_response）。改为 `INSTRUMENTS = ag2612,ag2706` 后订阅降到 2 条。随后 TradeBot 两腿对 ORS 运行：客户端 12 笔 `quote_submitted`/10 笔 `quote_cancel`，ORS 侧 11 笔 `order.submitted`/11 笔 `accepted`/9 笔 `canceled`——**真实 CTP 委托与撤单链路打通**。无成交属预期（被动报价 45 秒内未被吃）。
