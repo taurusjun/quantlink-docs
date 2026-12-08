@@ -386,6 +386,24 @@ SDK 通过 `com.quantlink.logging.QuantLinkLog.event()` 输出，只发 SLF4J，
 - 流名用 `stream`（取值 `market/response/account/session/control`），不要 `streamName`；
 - 畸形帧日志天然限流，不能在调用点再无条件打日志。
 
+## 8.2 FastTrade access 事件（session / transport / account）
+
+`access-sdk` 与 SDK 用同一套信封和字段规则；组件名含 `trade`，因此分类器按**点分段**判定，不能拿整串做 `contains`。
+
+| event | type | message | 关键字段 |
+|---|---|---|---|
+| `fasttrade.access.session_started` | session | access session started | `client_id`、`account_id`、`venue_id`、`environment` |
+| `fasttrade.access.session_closed` | session | access session closed | `account_id` |
+| `fasttrade.access.account_rejected` | account | request rejected: account mismatch | `account_id`、`requested_account_id` |
+| `fasttrade.transport.send_result` | transport | request queued for transmission / request rejected before transmission | `operation`、`disposition`、`order_id`（字符串） |
+| `fasttrade.transport.error` | transport | access error | `account_id`、`error_type`、`error_message` |
+
+规则：
+
+- `SENT` 不记日志（成功路径无信息量）；`QUEUED` 用 info、`REJECTED` 用 error；
+- 订单级字段（`side/offset/price/quantity/status`）由策略侧订单日志负责，access 层只记"发送结果"；
+- `order_id` 一律字符串，与 `公共字段复用表` 一致。
+
 ## 9. 非目标
 
 - 不修改订单状态机；
