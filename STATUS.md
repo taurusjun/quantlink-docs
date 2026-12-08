@@ -63,7 +63,7 @@
 0. `plans/2026-12-08-tradebot-implementation.md`：`tradebot` 已完成 M0–M5、M4 交接纯逻辑与 PairArb 编排层，并产出可执行 distribution（127 测试，190 全绿；`--check` 在 190 通过）。日志按 quantlink-java-logging 规范重做（事件名即 event、severity 分层、报价/成交/对冲/停止/快照字段齐全，可从日志还原现场；事件表见 `logging/non-order-log-design.md` §8.3）。剩余：M6 真实链路、M4 的 DB 审计通道与 P6。
 
 M6 进展（2026-12-08）：按 `plans/2026-12-08-190-e2e-deployment.md` 在 190 起隔离环境（streamBase 19000）跑通"启动→注册→行情→报价"。E2E 期间发现并修复 6 个真实缺陷：distribution 缺 `--add-opens`、首次部署无 bootstrap、**策略发单未注册 `OrderRouter` 归属导致全部回报成 orphan**、重复撤单抛异常、SimVenue 行情流不跟随 `streamBase`、日志线程丢 `service/instance`。
-**E1/E2/E6 已通过**（2026-12-08，190 隔离环境，连续两次可重复）：报价→成交→对冲→停止→写入 `daily_init`，同日重启被拒、次日读回一致。E2E 期间又修掉 4 个缺陷：成交后的撤单拒绝导致策略失败、`consumedFor` 从不回写、全部策略失败时进程空转、SimVenue 回报缺 `eventId`（此前 24 笔成交被幂等规则丢弃）。详情见 `handoffs/2026-12-08-tradebot-e2e.md`。E3/E4/E5 未纳入脚本，SimNow 7x24 链路未使用。
+**E1/E2/E6 已通过**（2026-12-08，190 隔离环境，连续两次可重复）：报价→成交→对冲→停止→写入 `daily_init`，同日重启被拒、次日读回一致。E2E 期间又修掉 4 个缺陷：成交后的撤单拒绝导致策略失败、`consumedFor` 从不回写、全部策略失败时进程空转、SimVenue 回报缺 `eventId`（此前 24 笔成交被幂等规则丢弃）。详情见 `handoffs/2026-12-08-tradebot-e2e.md`。E3（重复帧幂等）、E4（孤儿回报）也已纳入脚本并通过；E5（背压）端到端未构造；SimNow 7x24 链路未使用。
 
 1. 按 `设计/v4/plans/2026-12-07-tradebot-revision.md` 执行 P1–P6（SDK/ORS 平台能力）；R 系列与 S 系列已完成（2026-12-08）。
 2. 在 190/agent 环境验证 `daily_init` 两个解析器的兼容性（S5）。

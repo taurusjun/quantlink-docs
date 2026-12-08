@@ -6,7 +6,7 @@
 
 ## 结论
 
-**E1 / E2 / E6 已通过，连续两次可重复。** E3/E4/E5 未纳入脚本（见未决问题）。
+**E1 / E2 / E3 / E4 / E6 已通过，连续运行可重复。** E5（背压）未做端到端，见未决问题。
 
 ## 证据
 
@@ -16,8 +16,9 @@
 cd /root/tbtest/deploy
 TB_BIN=<build>/fasttrade-tradebot SV_BIN=<build>/sim-venue \
 E2E_ROOT=/root/tbtest/e2e12 E2E_RUN_SECONDS=90 ./scripts/e2e-tradebot-simvenue.sh
-  -> PASS: E1 quote/fill/hedge/snapshot, E6 same-day refusal, E2 next-day round-trip (-1,1)
-同一脚本 e2e13 重跑 -> PASS（同样 (-1,1)）
+  -> PASS: E1 quote/fill/hedge/snapshot, E6 same-day refusal, E2 next-day round-trip (-1,1),
+           E3 duplicate fill, E4 orphan
+同一脚本 e2e19 重跑 -> PASS（同样结果）
 ```
 
 单元测试：`tradebot` 130 tests（190，全绿）。
@@ -47,12 +48,11 @@ quantlink-fasttrade  a455363  register order ownership, idempotent cancel, jvm a
 | 8 | SimVenue 行情流不跟随 `streamBase` | 隔离实例收不到行情 |
 | 9 | SimVenue 回报缺 `eventId` | 成交被幂等规则丢弃（24 笔全丢） |
 | 10 | 日志线程丢 `service/instance`、事实 `message=fact` | 不可按字段还原 |
+| 11 | 场馆回报缺 `eventId`（重复帧无法识别） | 幂等路径不可测 |
 
 ## 未决问题
 
-1. **E3（重复 eventId）**：仅单测覆盖；SimVenue outbox 重发未在 E2E 触发。
-2. **E4（orphan）**：早期运行中实际出现过（旧 clientId 回报），但未做成断言。
-3. **E5（背压）**：未构造。
+1. **E5（背压）**：端到端未构造。改 stream 会连注册一起断（注册也走该流）；SIGSTOP 场馆在低消息量下填不满 term buffer。SDK 侧有 `OutboundQueueTest` 覆盖，端到端留待引入可注入的传输层。
 4. **SimNow 7x24 未使用**：`ors-simnow` 实例目前 inactive；E1 的 CTP 真实性验证待做。
 5. **`deploy.sh install` 全链路未跑**：本次用构建产物直接跑脚本；release 打包/健康检查（`health.json`）仍未实现。
 6. **P6**：`tbadmin_agent` 三处解析器实测仍未做。
