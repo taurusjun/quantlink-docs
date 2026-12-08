@@ -140,7 +140,7 @@ P5/P6   收尾 + 190 测试
 
 | ID | 项 | 为什么留着 |
 |---|---|---|
-| D1 | `quantAhead` 逐笔语义与 `updateType` 映射表 | 需要先确认 ORS 的 `updateType` 取值集合，属数据契约 |
+| ~~D1~~ | ~~`quantAhead` 逐笔语义与 `updateType`~~ | **已结论**：公司 ORS 恒 `'O'`（`main.cpp:74-77` 设一次、`MdSpi` 不改）、新 ORS 恒 0；`m_lastTradedQuantity` 两套都恒 0。CTP 是快照源，只能差分推断。已落 `010` §6.1.2 |
 | D2 | 未实现 PnL 简化、峰值口径（N6/N7） | 影响 `max_pnl`，需与权威逐项对齐后再定 |
 | D3 | `mark()`/`updateQueue()` 的前后条件（N25） | 等 D1 定了才有意义 |
 | D4 | 费率来源（N26） | 依赖公司配置表字段名 |

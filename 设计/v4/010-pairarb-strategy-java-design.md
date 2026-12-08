@@ -701,9 +701,23 @@ q < 0:
 
 ### 6.1.2 队列位置与 invisible book
 
-**`updateType` 当前不可用**：权威的 `MDUPDTYPE_*` 是 ASCII 字面量（`'A'` add、`'M'` modify、`'D'` delete、`'X'` trade、`'I'` trade info、`'T'` implied、`'N'` none），但新 ORS 的 `MDHandler` 只透传 SHM 结构里的 `m_updateType`（`quantlink-ors/src/marketdata/MDHandler.cpp:49-75`），`MdSpi` 从不给它赋值（`MdSpi.cpp:330-341` 只填价格/量/时间戳），契约字段因此是 0，不是上述字符。
+**`updateType` 在 CTP 路径上不可用（两套 ORS 都已核对）**：
 
-所以四类判定**只能靠前后盘口差分推断**；`updateType` 仅作为未来的可选提示：若 ORS 将来填充，`'X'/'T'` 判 trade、`'D'` 判 delete、`'A'` 判 add、`'M'` 判 modify。
+| 实现 | 行为 |
+|---|---|
+| 公司 ORS（权威） | `g_pUpdate->m_updateType = 'O'` 在启动时设一次（`src/main.cpp:74-77`），`MdSpi` 之后从不修改（`src/MdSpi.cpp:229-241`），所以每帧都是 `'O'`（ORDER_ENTRY） |
+| 新 ORS | `MarketUpdateNew marketUpdate{}`（`src/app/main.cpp:113`）值初始化为 0，`MdSpi` 同样不赋值 → 每帧都是 0 |
+
+两套实现都**没有** `'A'/'M'/'D'/'X'` 的语义：CTP 的深度行情是**快照**，不存在逐笔增删改。`tb_origin` 里 `MDUPDTYPE_TRADE/DELETE/MODIFY` 那些分支只对 Reuters/CME 的增量源有效，本系统用不到。
+
+另外 `m_lastTradedQuantity` 在两套 ORS 里都恒为 0（`MdSpi.cpp:234`），所以"本笔成交量"也没有直接来源，只能取 `totalTradedQuantity` 的差分。
+
+结论：队列位置只能靠差分推断——
+
+```text
+成交增量 = totalTradedQuantity(t) - totalTradedQuantity(t-1)     // 有成交时 > 0
+档位变化 = 当前档 qty - 上一帧同价档 qty                          // 判 add/delete
+```
 
 每笔 leg A quote 订单维护：
 
@@ -726,20 +740,18 @@ quantBehind = 0
 行情更新只处理 leg A：
 
 ```text
-trade：
-  如果 tradePrice == order.price 且 side 匹配：
-    quantAhead = max(0, quantAhead - tradeQty)
+成交（volumeDelta = totalTradedQuantity(t) - (t-1) > 0）：
+  如果 lastTradedPrice == order.price 且 side 匹配：
+    quantAhead = max(0, quantAhead - volumeDelta)
 
-delete / modify：
-  diffQty = oldVisibleQty - newVisibleQty
-  如果 diffQty > 0：
-    按 ahead/behind 扣减
-  如果 diffQty < 0：
-    quantBehind += abs(diffQty)
+档位减少（diffQty = oldVisibleQty - newVisibleQty > 0）：
+  按 ahead/behind 扣减（订单价位的档位量减少，说明前面有单被吃掉/撤掉）
 
-add：
-  quantBehind += addedQty
+档位增加（diffQty < 0）：
+  quantBehind += abs(diffQty)
 ```
+
+注意：没有 `updateType` 可依赖，`volumeDelta` 是**整个合约**的成交量，不是本档；只有在成交价恰好等于挂单价时才把它计到该订单头上。
 
 `oldVisibleQty` 来自 `Leg` 保存的上一笔盘口；SDK 没有逐笔 oldQuant，所以用前后盘口差分。
 
