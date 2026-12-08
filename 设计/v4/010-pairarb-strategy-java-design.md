@@ -87,6 +87,8 @@ OrderView / PnlSnapshot / StrategyHealth
 | I8 | `daily_init` 一个交易日只应用一次 | 重复启动不重读，幂等键为 `(strategyId, tradingDay)` |
 | I9 | 快照必须能写回旧格式并被下一日读回同样状态 | round-trip 测试失败则不得上线 |
 | I10 | 未知 `clientOrderId` 的成交不得猜测归属 | 记 orphan，告警，不入账 |
+| I11 | 报价周期由**任一腿 tick** 触发；`spread.current/ewma`、`AVG_SPREAD_AWAY`、收盘检查只在 **leg A tick** 更新 | 违反会导致 leg B 单边移动时挂单价格不更新，或 spread 被 leg B 污染 |
+| I12 | 每个报价周期以"撤掉两腿未成交主动单"开始，`hedgeRepeat` 在周期末清零 | 不撤会让上一周期的对冲单存活，`hedgeRepeat` 不再与周期对齐 |
 
 ## 4. 最小对象模型
 
@@ -503,6 +505,18 @@ record Carry(double pnl, double peakPnl) {}
 
 leg B 不被动报价。leg B 只在对冲时发 `LIMIT + OrderDuration.IOC`。
 
+**触发源**：报价周期由**任意一腿的 tick** 触发（权威 `IndicatorCallBack` → `SetTargetValue` → `SendOrder`，`main.cpp:378-382`、`CommonClient.cpp:757-772`）；`spread.current/ewma`、`AVG_SPREAD_AWAY`、收盘检查只在 **leg A tick** 更新（`MDCallBack` 只对策略符号触发，`CommonClient.cpp:757-786`、`:781`）。leg B 跳动会改变 `depthBid/depthAsk`，因此必须能触发重新报价，否则 leg B 单边移动时挂单价格会停在旧值。
+
+**周期顺序**（每个周期固定三步）：
+
+```text
+1. 撤掉两腿未成交的主动单（对冲、平仓），权威 SendOrder:228-241
+2. 撤掉 leg A 过期的 quote（按 §6.1 的 remove 判据）
+3. 逐档报价
+```
+
+因为第 1 步每周期都撤，正常情况下每个周期最多一笔在途对冲；`maxOpenHedgeOrders=2` 只约束同一周期内因 ACK 延迟出现的叠加。
+
 leg B 的深度价不是成交量加权 VWAP，而是权威 `calculate_vwap_px()` 的语义：
 
 ```text
@@ -729,13 +743,26 @@ exposure =
   + legB.buyOpenQty
 ```
 
-对冲触发：
+对冲判定按权威 `ShouldHedge()` 的三段结构，不是一组合取条件：
 
-1. leg A 有成交；
-2. `abs(exposure) >= hedgeThreshold`；
-3. 距上次对冲/成交超过 `minInterval`（默认 10ms）；
-4. leg B 行情有效；
-5. 同方向在途对冲单少于 `maxOpenHedgeOrders`（默认 2）。
+```text
+0. 流控门：距上次流控 < 1s -> 不发对冲（即使敞口超过阈值）
+1. 事件触发 check：
+     a. leg A 订单状态为全成 -> 直接对冲（跳过第 2 步）
+     b. 任意一腿收到成交回报 -> check = true
+     c. leg B 撤单确认 -> check = true
+2. check 成立后二选一：
+     |exposure| >= hedgeThreshold（默认 0）              -> 对冲
+     exposure != 0 且 now - lastHedgeAt >= minInterval(10ms) -> 对冲
+     否则 -> 不对冲
+3. 发送门槛：leg B 行情有效；同方向在途对冲单 < maxOpenHedgeOrders（默认 2）
+```
+
+关键点：
+
+- **阈值与 `minInterval` 是"或"**：阈值默认 0，等于"任何非零敞口立即对冲"；只有小额残差才靠 10ms 间隔兜底。
+- `leg A 完全成交` 是唯一能跳过第 2 步的快速路径。
+- 流控期（1s）内完全不发对冲，不参与第 2、3 步判断。
 
 对冲方向：
 
@@ -751,8 +778,13 @@ exposure < 0：买入 leg B
 买：askB + hedgeRepeat * slop * tickSize
 ```
 
-`hedgeRepeat` 在对冲方向变化或敞口归零时重置。  
-对冲单使用 `LIMIT + OrderDuration.IOC`。最多两个在途对冲单，避免超量对冲。
+`hedgeRepeat` 的节奏与**报价周期**绑定，不是与"方向变化/敞口归零"绑定：
+
+- 每个报价周期末清零（权威 `SendOrder:407` 的 `m_agg_repeat = 0`）；
+- 发单前**先自增再计算**（`++m_agg_repeat`，`:805`/`:824`），因此周期内第一笔是 `1 * slop`，第二笔 `2 * slop`；
+- `HandleSquareON`（恢复报价）把 `hedgeRepeat` 置 1（`:1024`），所以恢复后的首笔从 2 档开始——这是权威行为，保留但记录在案。
+
+对冲单使用 `LIMIT + OrderDuration.IOC`。正常节奏下每周期最多一笔在途对冲（周期开头先撤，见 §6.1）。
 
 部分成交：
 
@@ -872,7 +904,11 @@ enum StopReason {
 - `SNAPSHOT` 只在订单终态、仓位稳定后执行；
 - 快照失败重试有限次，仍失败 -> `FAILED`，不进入 `STOPPED`；
 - 停止不等撤单确认就写快照，视为错误；
-- `STOPPED` 后收到迟到成交：必须修正 `Fill/Position/PnL`，并记录新的修正快照；不能静默丢弃。
+- `STOPPED` 后收到成交（权威 `ORSCallBackDeactive`，`:476-511`）：
+  - 先修正 `Fill/Position/PnL`，再写一份修正快照，不能静默丢弃；
+  - 若 `|netQty| > 0`，发反向单消除敞口；停止阶段的价格固定用 1 档 `slop`，不随 `hedgeRepeat` 累加（权威 waiting-stop，`:529-567`）；
+  - 反向单成交后重复上述过程；状态保持 `STOPPED`，不回到 `QUOTING`；
+  - 反向单被拒或多次未成交 -> `FAILED` + 告警，留人工处理。
 
 ## 8. 执行边界
 
@@ -1212,10 +1248,15 @@ posdetail 与 daily_init 是同一段文本
 23. `auditAsync` 失败：策略仍 `STOPPED`、`auditBehind=true`、`AUDIT_PENDING` 存在；恢复后标记清除。
 24. 4 费率：买卖费率不同、`perYield` 两种模式下 `fee` 与 `pnl` 与权威公式一致；开仓也计费。
 25. 停止路径默认值：`RISK`/`END_OF_DAY` 不主动平仓/对冲；`LEG2_REJECT` 只平 leg A。
-26. 未知 `clientOrderId` 成交进入 orphan，不更新仓位。
-27. `quantAhead` 初始化：挂单价等于盘口档价时取该档数量，否则为 0。
-28. 成交减少 `quantAhead`；delete/modify 按 ahead/behind 扣减；add 增加 `quantBehind`。
-29. invisible-book：只有 `useInvisibleBook`、`level > 0`、档位有空隙、价差仍满足、且 `quantAhead > lotSize` 时才改善一个 tick。
+26. 对冲触发矩阵：leg A 全成立即对冲；小额残差（< 阈值、>= 10ms）对冲；阈值内且 < 10ms 不对冲；流控期内一律不对冲。
+27. `hedgeRepeat`：每周期首笔 `1*slop`、第二笔 `2*slop`、周期末清零；`HandleSquareON` 后首笔 `2*slop`。
+28. 周期开头撤未成交主动单：上一周期未成交的对冲单在下一周期报价前被撤。
+29. 报价触发源：leg B tick 也触发报价周期；`spread.ewma` 与收盘检查只由 leg A tick 更新。
+30. `STOPPED` 后成交：账本修正、修正快照、必要时发反向单（1 档 slop）；反向单被拒 -> `FAILED`。
+31. 未知 `clientOrderId` 成交进入 orphan，不更新仓位。
+32. `quantAhead` 初始化：挂单价等于盘口档价时取该档数量，否则为 0。
+33. 成交减少 `quantAhead`；delete/modify 按 ahead/behind 扣减；add 增加 `quantBehind`。
+34. invisible-book：只有 `useInvisibleBook`、`level > 0`、档位有空隙、价差仍满足、且 `quantAhead > lotSize` 时才改善一个 tick。
 
 ## 13. 范围边界
 

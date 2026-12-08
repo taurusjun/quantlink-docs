@@ -13,7 +13,7 @@
 - `quantlink-docs` 只保留 `设计/v1..v4`；调查文档已归入项目/legacy。
 - `quantlink-docs/设计/v4/` 新增 TradeBot 设计族：`007` 设计依据、`008` PairArb 权威行为研究、`009` 策略架构、`010` PairArb Java 设计；`ref/003` 控制面调研、`ref/004` 外部架构调研。
 - contract / ORS / SDK 三仓落地 UUIDv7 `eventId`：`OrsResponse.eventId`（`eb16d02`）、ORS `ensureEventId()` 仅空时生成（`a39d051`）、SDK 暴露 `validBids/validAsks` 与 `eventId`（`a36312b`）。
-- TradeBot 设计评审（2026-12-07，基准 `tb_origin`）完成：7 项阻断；`daily_init` 交接、`2day`、开平语义、费率四项已定并落到 `010`/`009`/骨架，其余见 revision plan。
+- TradeBot 设计评审（2026-12-07，基准 `tb_origin`）完成：7 项阻断。`daily_init` 交接、`2day`、开平语义、费率四项已定并落地；R1–R5（对冲触发、`hedgeRepeat`、周期撤单、停止后反向平仓、报价触发源）已按权威修订 `010` §6/§7；剩余 P1–P6 见 revision plan。
 - `eventId` 生成一次/重发复用的契约测试补齐：ORS `src/infra/EventId.{h,cpp}` + `tests/unit/EventIdTest.cpp`（`ctp_event_id`），contract `OrsContractTest` 增加重发重编码、空值、超长三例；190 通过（ORS 20/20、contract 9/9）。
 - `quantlink-data` 纳入 `quantlink-deploy`：wheelhouse、venv、systemd units/timers、SQL migrations、`/opt/quantlink/data`。
 - 190 release：`contract-1.0.0_simvenue-0.2.5_fasttrade-0.2.0_ors-v4_aeron-1.54.0_20261130T141145Z`。
@@ -60,7 +60,7 @@
 
 ## 下一步
 
-1. 按 `设计/v4/plans/2026-12-07-tradebot-revision.md` 执行：先 R1–R5（对冲模型与停止路径，纯文档），再 P1–P6（SDK/ORS 平台能力）。
+1. 按 `设计/v4/plans/2026-12-07-tradebot-revision.md` 执行 P1–P6（SDK/ORS 平台能力）；R1–R5 已完成（2026-12-08）。
 2. 实现前闭环 `010` §14 剩余 2 个未验证项（`tbadmin_agent` header、`FROZEN`/`MODIFY_*`）。
 3. 按骨架设计 §16 顺序实现 TradeBot（`ExecutionCommandGateway` → `Strategy` SPI → PairArb 账本 → 多策略隔离）。
 4. FastTrade E2E 在 TradeBot 实现后再做。

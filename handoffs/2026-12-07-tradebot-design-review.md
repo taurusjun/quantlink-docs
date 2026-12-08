@@ -45,6 +45,7 @@ quantlink-fasttrade/docs/v4/2026-12-02-fasttrade-pairarb-skeleton-design.md  §1
   3. `Offset` 仅审计意图、开平由公司 ORS 决定；`FLAT` = 净仓打到 0 + 前后校验；`RISK`/`END_OF_DAY` 默认不主动平仓/对冲。
   4. 费率改为 4 口径 + `perYield`，`pnl = realized - fees`。
 - `009` §7/§15、骨架 §14/§16/§18/§20 同步；DECISIONS 新增一条记录这 4 项决策。
+- R1–R5 已按权威修订 `010`：§6.1 增加"任一腿 tick 触发 / 周期三步（撤主动单→撤 quote→报价）"与不变量 I11/I12；§6.2 对冲改为"流控门 → 事件 check → 阈值或 10ms 二选一"，`hedgeRepeat` 改为周期末清零 + 前置自增；§7.1 `STOPPED` 后成交补反向平仓（1 档 slop）；§12 测试补到 34 条。
 - 新增 revision plan：R1–R5（对冲模型与停止路径，纯文档）、P1–P6（SDK/ORS 平台能力）。
 
 ## 测试证据
@@ -63,12 +64,12 @@ quantlink-fasttrade/docs/v4/2026-12-02-fasttrade-pairarb-skeleton-design.md  §1
 - `2day` 的真实语义未确认（需 `tbadmin_agent`/原 owner），确认后把 §9.3 从 fail closed 升级为"相加并归一化"。
 - 4 个费率的配置来源未定（交易所/公司配置表字段名）。
 - `tbadmin_agent` 能否增加"回灌前比对 meta"的保护尚未确认；当前用 `AUDIT_PENDING` + runbook 约束。
-- R1–R5、P1–P6 尚未执行。
+- P1–P6 尚未执行（R1–R5 已完成）。
 
 ## 下一步
 
-1. 执行 R1–R5（改 010，纯文档）。
-2. 执行 P1/P2（SDK 跳过畸形帧、出站不阻塞），因为 R 类测试需要稳定 poll 线程。
+1. ~~执行 R1–R5~~ 已完成（2026-12-08）。
+2. 执行 P1/P2（SDK 跳过畸形帧、出站不阻塞），因为 R 类行为的集成验证需要稳定 poll 线程。
 3. P3/P4（`SessionEvent` 生产者、`orderId` 续号）。
 4. P5/P6 收尾 + 190 测试，然后按骨架 §16 实现。
 
