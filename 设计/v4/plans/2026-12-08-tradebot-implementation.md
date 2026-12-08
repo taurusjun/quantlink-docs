@@ -93,9 +93,13 @@ quantlink-fasttrade/
 - `OrderRouter` 注册/查询单测；未知 ID → orphan 计数；
 - 单策略异常不影响另一策略（用两个 fake 策略验证）。
 
-### M1 订单生命周期与账本
+### M1 订单生命周期与账本 — **已完成（2026-12-08）**
 
-产出：`Order`/`OrderBook`/`LegFillLedger`/`Position`、`OrsResponseAdapter`、`LegLedger` 契约方法。
+产出：`leg/Order`（状态机）、`OrderBook`、`LegFillLedger`（按 `eventId` 幂等）、`Position`（权威 PnL 口径）、`InstrumentSpec`、`LegLedger`（单腿原子更新）、`DeterministicIds`（撤单拒绝补记的 UUIDv5）。
+
+实际交付：16 个测试（`LegLedgerTest` 9、`PositionTest` 7），190 全绿；全仓 46 个测试通过。
+
+说明：事件适配仍留在 `TradeBotApp.adapt`（M0 已落，职责内聚），未单独抽 `OrsResponseAdapter`；如需按层拆分可在 M2 一并做。
 
 验收（010 §12）：1、2、3、4、5、20、26、33、34、35。
 
@@ -187,7 +191,7 @@ quantlink-fasttrade/
 | 里程碑 | 覆盖的验收号 | 层 |
 |---|---|---|
 | M0 ✅ | 44（配置门禁）、路由/orphan 基础、异常隔离 | U + C |
-| M1 | 1、2、3、4、5、6、7、24、32、33、34、37、41、42、43 | U（PnL/账本）+ C（事件适配） |
+| M1 ✅ | 1、2、3、4、5、6、7、24、32、33、34、37、41、42、43 | U（PnL/账本）+ C（事件适配） |
 | M2 | 8、9、10、11、12、29、38、39、40 | U（spread/深度价/偏斜/报价决策）+ I（报价循环） |
 | M3 | 13、14、15、16、25、26、27、28、30、31、35 | U（四路径判定）+ I（两腿链路） |
 | M4 | 17、18、19、20、21、22、23、36 | U（写入协议/矩阵）+ I（断电点模拟） |
