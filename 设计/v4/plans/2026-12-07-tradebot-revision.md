@@ -200,9 +200,9 @@ error: malformed response frame dropped（onResponse）
 | 项 | 权威对应物 | 结论 | 处置 |
 |---|---|---|---|
 | **D3** `quantAhead` 逐笔细节 | 三段：初始化（`:1581` 下单时取档位可见量，**活**）、动态更新（`SetQuantAhead:700-766`，**CTP 上死**）、价格改善（`GetAskPrice_first:1180`，**活**，`useInvisibleBook` 默认关） | 不是全死：初始化与改善是活路径，只有滚动更新是死代码 | `010` §6.1.2 拆成"必做（静态种子 + 改善）/ 可选（滚动更新，默认关）" |
-| **D4** `mark()`/`updateQueue()` | `ExtraStrategy::Update:505-515`：bid/ask[0] 变化即 `CalculatePNL()`；`USE_AHEAD_PERCENT` 时才 `SetQuantAhead` | 权威没有独立方法名，但语义可一一对应 | 已在 `010` §4.3 定义两方法的触发条件与副作用边界 |
-| **D5** 费率配置来源 | "交易费用文件" CSV，按合约匹配，列 `[2..5]`，未命中 `exit(1)`（`TradeBotUtils.cpp:2460-2540`） | 权威有明确来源，我们之前只写"需对齐" | 已在 `010` §5.5 写明同一文件与列序；未命中降级为单策略 `FAILED` |
-| **D6** `FactOutbox`/`Clock`/`OrderView`/三个 Policy | 权威分别用 `TBLOG`+`SendMonitorStrat*`、`Watch::GetCurrentTime`、`OrderStats` map、策略内联代码 | **无对等抽象**，是我们自己的分层 | 标注为设计新增，不要求逐行对齐；语义映射见下表 |
+| **D4** `mark()`/`updateQueue()` | 重算 PnL 只有两个入口：成交（`ProcessTrade:2095`）与 **leg A tick**（`PairwiseArb::MDCallBack:863-864` 把同一更新喂给两腿 `ExtraStrategy:504-510`，且只在**该腿自身**最优价变化时）；leg B 自己的 tick **不触发** | 时序比『每腿每 tick』更稀疏：leg B 的 PnL 只在 leg A tick 或成交时刷新 | `010` §4.3 已写明触发源与这一易错点 |
+| **D5** 费率配置来源 | `LoadTCost2` 读**硬编码** `/home/hft/tbdata/fee.csv`，按 `Tokens[1]==instrument` 匹配，列 `[2..5]`，缺失 `exit(1)`（`:2460-2495`，配置解析末尾调用）；另有 `LoadTCost`（`../data/ExchTransCharges`）**从未被调用** | 只有一份活实现，我之前把两份混着写 | `010` §5.5 已按 `LoadTCost2` 写死格式与列序，并标注另一份是死代码 |
+| **D6** `FactOutbox`/`Clock`/`OrderView`/三个 Policy | `FactOutbox` **有对等物**：`tbadmin::memlog` 的 SHM 环（`ExecutionStrategy.cpp:145-170`，`mlog->enqueue(SlotData)`，按 `MemLogType` 分型，tbadmin 消费）；`Clock`≈`Watch::GetCurrentTime`；`OrderView`≈`OrderStats`；Policy 为内联代码 | 上次写『无对等物』是错的：memlog 就是 Fact 通道的前身，且同样**有损** | 见下表，按此修正 |
 | **D7** fake venue 契约 | 权威用**进程内** `ExchSim`（`m_interactionMode==SIMULATION → m_exchSim->SendRequest`），同步、确定 | 我们是独立 SimVenue 走 Aeron，异步 | E2E 断言必须异步感知；单测优先用进程内 fake transport，不假装确定时延 |
 | **P3** `SessionEvent` 生产者 | 权威**没有客户端会话门禁**：TradeBot 直接写 SHM，ORS 未就绪时用 `E_ORS_NOT_CONFIRMED`/`E_ORS_UNKNOWN_TRADING_SESSION` 拒单（`errorcodes.h:19-27`） | 我们的 READY gate 是新增；已改为"注册成功即启动" | P3 降级为**可选增强**（仅用于断开/降级检测），不是对齐权威的必要项 |
 | **P6** agent 三处解析器 | 权威自己读 `LoadMatrix2`（`PairwiseArbStrategy.cpp:170-202`）：单空格切分，**按数据行的 TokenCount 遍历**，数据行短于 header 会漏键、长于 header 会越界读 `mx_header` | 三个消费者约束一致：单空格、列数相等、尾随换行 | 写入侧已按最严约束实现；三处 round-trip 仍需 190/agent 实测 |
@@ -211,7 +211,7 @@ error: malformed response frame dropped（onResponse）
 
 | 我们的抽象 | 权威对应 | 说明 |
 |---|---|---|
-| `FactOutbox` | `TBLOG` + `SendMonitorStratPos/Detail/Status` | 权威是**尽力而为**的文本/监控；我们没有对等可靠性要求，队列满可丢 |
+| `FactOutbox` | `tbadmin::memlog`（SHM 槽位环，`MemLogType::POSITION/...`，tbadmin 消费） | 权威本身就是**有损**旁路：SHM 环满即覆盖；我们的『队列满可丢』与之等价，另外多了显式计数 |
 | `Clock` | `Watch::GetUniqueInstance()->GetCurrentTime()` | 同一时钟源（纳秒） |
 | `OrderView` | `OrderStats`（`m_ordMap`/`m_totalOrderMap`） | 只读视图，权威可变，我们包级私有 |
 | `QuotePolicy`/`HedgePolicy`/`RiskPolicy` | 策略内联代码（`SendOrder`/`ShouldHedge`/`Flat`） | 纯判断，不持有状态 |
