@@ -74,9 +74,9 @@
 | 3 | `SendMonitorStratPNL` | 203 | `monitor` | 同上（PNL） |
 | 4 | `SendMonitorStratStatus` | 235 | `monitor` | 同上（STATUS） |
 | 5 | `SendMonitorStratCancelSts` | 256 | `monitor` | 撤单统计 |
-| 6 | `SetCheckCancelQuantity` | 276 | `unexamined` | 撤单数量校验，未细读 |
-| 7 | `Reset` | 286 | `unexamined` | 通用重置，PairArb 是否调用未确认 |
-| 8 | `GetInstrumentStats` | 407 | `unexamined` | 合约统计快照 |
+| 6 | `SetCheckCancelQuantity` | 276 | `implicit` | 按交易所设 `m_checkCancelQuantity`：true=FORTS/KRX/**INE**/SFE/SGX，撤单确认用 `response.Quantity`（可部分撤）；false=SHFE/DCE/CZCE/CFFEX，用 `order.openQty`（全额撤，`:1921-1930`）。我们只实现全额撤语义 → **INE 需补** |
+| 7 | `Reset` | 286 | `dead` | 只被 Indicator 对象调用（`option->Reset()`），`ExecutionStrategy::Reset` 无调用点 |
+| 8 | `GetInstrumentStats` | 407 | `gap（默认关）` | `SetTargetValue:544-545` 在 `STAT_DURATION_SMALL>0` 时调用，算成交量 EWMA → `SET_HIGH` → 切换 `BEGIN_PLACE_HIGH/LONG_PLACE_HIGH` 等报价档（`:547-585`）。默认 `STAT_DURATION_SMALL=0`（`TradeBotUtils.h:309`）故与现设计一致；**开启即行为偏离，设计未覆盖** |
 | 9 | `SetTargetValue` | 431 | `ported` | §6.1 的周期入口（`IndicatorCallBack` → `SendOrder`） |
 | 10 | `GetOptionType` | 493 | `out-of-scope` | 期权专用 |
 | 11 | `SetLinearThresholds` | 509 | `out-of-scope` | 其它策略 |
@@ -111,21 +111,23 @@
 | 40 | `ProcessTrade` | 1985 | `ported` | §5.4 入账 + §5.5 费用累加 |
 | 41 | `CalculatePNL()` | 2126 | `ported` | §5.5 估值（含平仓成本） |
 | 42 | `CalcStopSignalValue` | 2153 | `out-of-scope` | 其它策略 |
-| 43 | `GetTradeTime` | 2169 | `unexamined` | 成交时延统计，PairArb 是否用未确认 |
+| 43 | `GetTradeTime` | 2169 | `ported` | 直接被 PairArb 用于 `m_lastTradeTime`（`:547`，waiting-stop 对冲间隔）；Live 取 `getcurtime()`、Sim 取 `m_localTS` —— 我们的时钟源规则（§6.2）与之一致 |
 | 44 | `CheckSquareoff` | 2177 | `unreachable` | PairArb 覆写 `MDCallBack`，唯一调用点走不到 |
 | 45 | `RoundWorse` | 2370 | `out-of-scope` | 期权报价取整 |
 | 46 | `HandleSquareoff`（基类） | 2382 | `unreachable` | PairArb 覆写 |
 | 47 | `SendSweepOrder` | 2458 | `out-of-scope` | sweep 策略 |
 | 48 | `HandleTimeLimitSquareoff` | 2462 | `out-of-scope` | 时限平仓，PairArb 不用 |
 
-**小结**：48 个方法中 `ported` 11、`implicit` 8、`monitor` 5、`unreachable` 5、`out-of-scope` 15、`unexamined` 4。
+**小结**：48 个方法中 `ported` 12、`implicit` 9、`monitor` 5、`unreachable` 5、`out-of-scope` 15、`dead` 1、`gap（默认关）` 1。
 
 ## 3. 结论
 
 1. **行为级覆盖是完整的**：`ported` 42 个方法（31 + 11）覆盖了报价、对冲、风控、停止、PnL、交接六条主链路。
 2. **`unreachable` 的 5 个方法要写进实现评审**，避免实现者按基类语义去补：`CheckSquareoff`、基类 `MDCallBack`/`ORSCallBack`/`HandleSquareoff`、`SetQuantAhead`。
 3. **`dead` 的 6 个方法不要照抄**：`LoadMatrix`、`HandlePassOrder`、`SaveMatrix`、`CalcPendingNetposAgg`、`GetBidPrice_second`、`GetAskPrice_second`。
-4. **`unexamined` 的 4 个方法**（`SetCheckCancelQuantity`、`Reset`、`GetInstrumentStats`、`GetTradeTime`）风险未定，下一轮补：都是老代码里的通用工具，大概率不影响 PairArb，但需要一次定向确认。
+4. **补完 4 个 `unexamined` 后有两个真发现**：
+   - `GetInstrumentStats` 是**未覆盖的行为**（高成交量模式切报价档），默认关所以不暴露；一旦某个生产配置写了 `STAT_DURATION_SMALL>0`，我们就和权威不一致 → 需要决定"补实现"还是"配置即 fail closed"。
+   - `SetCheckCancelQuantity` 显示 **INE 的撤单确认可带部分数量**，我们只实现了全额撤语义 → 交易 INE 前必须补，SHFE/DCE/CZCE/CFFEX 不受影响。
 5. `GetTradeTime`（成交时延）与 `Dump*` 若要用于运维，归 `FactOutbox` 通道，不进交易逻辑。
 
 ## 4. 维护规则

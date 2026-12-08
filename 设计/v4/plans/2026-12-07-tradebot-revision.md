@@ -233,3 +233,16 @@ ExecutionStrategy : ported 11 / implicit 8 / monitor 5 / unreachable 5 / out-of-
 2. `unreachable` 的 5 个方法写进实现评审（`CheckSquareoff`、基类 `MDCallBack`/`ORSCallBack`/`HandleSquareoff`、`SetQuantAhead`），防止实现者按基类语义补错；
 3. `dead` 的 6 个方法明确不移植；
 4. `unexamined` 的 4 个（`SetCheckCancelQuantity`/`Reset`/`GetInstrumentStats`/`GetTradeTime`）作为下一轮定向确认清单。
+
+## 14. 覆盖矩阵补全后的两个新发现（2026-12-08）
+
+补完 4 个 `unexamined`（`SetCheckCancelQuantity` / `Reset` / `GetInstrumentStats` / `GetTradeTime`）后：
+
+| 方法 | 结论 | 处置 |
+|---|---|---|
+| `Reset` | 无调用（只对 Indicator 调用） | `dead`，不移植 |
+| `GetTradeTime` | PairArb 用于 waiting-stop 的 `m_lastTradeTime`（`:547`） | `ported`（§6.2 时钟规则） |
+| `GetInstrumentStats` | **未覆盖的行为**：`STAT_DURATION_SMALL>0` 时按成交量 EWMA 切 `*_HIGH` 报价档（`:544-585`）；默认 0 | `010` §4.1 加门禁：`>0` → 启动失败 |
+| `SetCheckCancelQuantity` | **语义限制**：INE/FORTS/KRX/SFE/SGX 的撤单确认可带部分数量（`:1921-1930`） | `010` §13 声明白名单只有 SHFE/DCE/CZCE/CFFEX；其它交易所启动失败 |
+
+两个都按"未覆盖即 fail closed"处理，避免配置一开就静默偏离。若要支持，分别需要：高量报价档（新设计）、部分撤单状态（改 `OrderState`，目前 `CANCELED` 是终态）。

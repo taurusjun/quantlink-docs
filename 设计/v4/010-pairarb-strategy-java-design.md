@@ -152,6 +152,8 @@ record FeeSchedule(
 | `RiskParams` | `rejectLimit`、`maxDrawdown`、`staleAfter` |
 | `SessionParams` | `endTime`、`endTimeAgg` |
 
+**`STAT_DURATION_SMALL > 0` 必须拒绝启动**：权威在 `SetTargetValue:544-545` 会根据成交量 EWMA 计算 `SET_HIGH`，并把平仓时段的 `BEGIN_PLACE/LONG_PLACE` 换成 `*_HIGH` 档（`:547-585`）。本设计未实现这个"高成交量报价档"模式；默认 `STAT_DURATION_SMALL = 0` 时该分支不执行，与设计一致。为避免配置一开就静默偏离，启动时若发现 `> 0` → 策略 `FAILED`，并提示"需单独设计高量模式"。
+
 ### 4.2 公开入口
 
 ```java
@@ -1589,6 +1591,7 @@ PairwiseArbStrategy.cpp:1102-1133   文件与 DB 用同一个 ss.str()，因此�
 41. PnL 与权威逐项对账（非 perYield）：非法 `perYield` 配置被拒绝；一条腿"开仓 → 部分平 → 全平"全过程中 `feeThisTrade/totalFee/realizedAtFlat/unrealized/legNet` 与权威公式逐项相等。
 42. 未实现必须含平仓成本：多头 `bid` 估值时减去 `bid*sellExchTx*multiplier` 与 `sellExchContractTx`；空头对称。只算 `q*(mark-avg)*mult` 的实现在陡峭盘口下会被测试抓出。
 43. 峰值与回撤：`pairNet` 先更新再比较；`peakPnl` 单调不减；`drawdown = peak - net` 为正值；阈值触发只告警不改变 `Phase`。
+44. 配置门禁：`STAT_DURATION_SMALL > 0` 或合约为 INE/FORTS/KRX/SFE/SGX 时策略启动失败，错误信息指明未覆盖的行为。
 
 ## 13. 范围边界
 
@@ -1599,6 +1602,7 @@ PairwiseArbStrategy.cpp:1102-1133   文件与 DB 用同一个 ss.str()，因此�
 - 多配对、跨品种对冲比率、动态配对不在本设计。
 - 交接依赖 `daily_init.<sid>.meta` 旁挂文件（`forTradingDay`/`seq`/`sha256`/`consumedFor`），不修改 `daily_init` 的 header 与列序；meta 缺失视为迁移首日。
 - 本设计**不做状态恢复**，但做崩溃检测：盘中崩溃靠 `meta.consumedFor` 识别，下次启动拒绝自动运行，转人工对账。
+- **只支持"撤单确认 = 全额撤"的交易所**：权威按交易所决定撤单确认是否带数量（`SetCheckCancelQuantity:276-284`、`ProcessCancelConfirm:1921-1930`）。SHFE/DCE/CZCE/CFFEX 属于"不带数量、按剩余量全额撤"，与本设计一致；**INE/FORTS/KRX/SFE/SGX 的撤单确认可只撤部分数量**，需要"部分撤单"状态，本设计不覆盖，配置这些交易所的合约时启动失败。
 - 支持 `Stop` / `Resume` / `ReloadThresholds` 三个控制事件；`Resume` 只恢复内存状态，不重读 `daily_init`，并把 meta 的 `dirty` 置真。
 - 009 的共享 SPI 修订在后续文档进行，010 只定义 PairArb 的领域模型。
 
