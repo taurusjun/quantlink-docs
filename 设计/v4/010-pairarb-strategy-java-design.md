@@ -190,8 +190,14 @@ boolean allTerminal();
 
 | 方法 | 触发条件 | 作用 | 不做什么 |
 |---|---|---|---|
-| `mark(market)` | 该腿 `bidPx[0]` 或 `askPx[0]` 变化 | 重算该腿未实现 PnL（§5.5 的估值公式） | 不改订单状态、不碰队列位置 |
+| `mark(market)` | 成交后立即；或 leg A tick 触发的周期内、且该腿 `bidPx[0]`/`askPx[0]` 与上次不同 | 重算该腿未实现 PnL（§5.5 的估值公式） | 不改订单状态、不碰队列位置 |
 | `updateQueue(market)` | 仅 leg A tick，且本策略在该价位有挂单 | 更新 `quantAhead/quantBehind`（§6.1.2） | 不改 PnL、不触发下单 |
+
+**触发源的细节（易错）**：权威 `PairwiseArbStrategy::MDCallBack:863-864` 把**同一个 leg A 更新**同时喂给两条腿的 `ExtraStrategy`，而 `ExtraStrategy` 只在"**该腿自己的**最优价变化"时重算 PnL（`:504-510`）。所以：
+
+- leg B 自己的 tick 不会触发重算（它只更新盘口，不进入策略回调）；
+- 两条腿的未实现只会在 **leg A tick** 或 **成交** 时刷新；
+- 我们的 `mark()` 必须复刻这个时序，否则 leg B 的 PnL 刷新频率高于权威，峰值/回撤会提前变化。
 
 每次回调先 `mark` 再判断报价，顺序与权威"价格变了就重算 PnL"一致。
 
@@ -534,7 +540,18 @@ legNet = gross - totalFee
 - **费用分两层**：`feeThisTrade` 减在 `unrealized` 里，`totalFee` 减在 `legNet` 上；两者不能重复扣。
 - **净仓为 0 时**：`qty = 0`、`feeThisTrade = 0`、未实现为 0，所以 `legNet == realizedAtFlat - totalFee`，与权威一致。
 - 开仓也计费；买卖费率分别计。
-- **费率来源**：权威从"交易费用文件"（CSV）按合约读取（`TradeBotUtils.cpp:2460-2540`），列为 `[2] buyExchTx、[3] sellExchTx、[4] buyExchContractTx、[5] sellExchContractTx`，匹配键是 `instrument`（或 `exchange + type`，期权再带 `baseName`）。本设计沿用同一文件与列序，找不到对应行时**策略启动失败**（权威是 `exit(1)`，我们降级为单策略 FAILED）。
+- **费率来源（已核对权威）**：`LoadTCost2`（`TradeBotUtils.cpp:2460-2495`，在配置解析末尾调用）：
+
+```text
+文件    /home/hft/tbdata/fee.csv（绝对路径，硬编码）
+匹配    Tokens[1] == instrument
+列      [2] buyExchTx  [3] sellExchTx  [4] buyExchContractTx  [5] sellExchContractTx
+缺失    文件不存在或找不到该合约 -> exit(1)，整个进程退出
+```
+
+  另一份 `LoadTCost`（`../data/ExchTransCharges`，按 `exchange + type`（期权再带 `baseName`）匹配）**定义了但从未被调用**，是死代码，不要照它实现。
+
+  本设计沿用 `fee.csv` 的文件格式与列序，路径改成可配置（新系统放 `/var/lib/quantlink/data/fee.csv`）；缺失时降级为**单策略 FAILED**而不是进程退出。
 
 ### 5.6 策略级 Carry
 
