@@ -71,7 +71,7 @@
 | # | 差异 | 风险 |
 |---|---|---|
 | D1 | ~~模型文件里我们不认识的参数被静默忽略（fail-open）~~ **已修**（fasttrade `见提交`）：已实现的键照常映射；权威 pair 路径同样不读的键（`UPNL_LOSS`/`STOP_LOSS`/`CROSS`/`PRICE_RATIO`/`BEGIN_SIZE`/`QUOTE_MAX_QTY` 等 12 个）在启动时各报一条 `config_notice`；其余（`MAX_DRAWN_DOWN`/`USE_PERCENT`/`AGGFLAT_*`/`USE_AHEAD_PERCENT`）一旦启用就 startup 失败 | 已消除 |
-| D2 | ~~对冲期间继续报腿 A~~ 我最初读错了：权威 `:229-241` 撤的是**未成交的对冲单**（`CROSS`/`MATCH`，`:550`/`:662`/`:805`），不是腿 A 报价单（那些是 `STANDARD`）。真实差异是对冲单生命周期：权威挂到下一轮再撤，我们原为 `IOC`。**已按权威改**：对冲用 `DAY`，每轮开头撤掉未成交的对冲单（跳过 `SUBMITTING`/`CANCEL_PENDING`，避免撤单被拒） | 已对齐 |
+| D2 | ~~对冲期间继续报腿 A~~、~~对冲单挂单~~ **两次都读错了**。权威 `:229-241` 撤的是 `CROSS`/`MATCH` 单，不是腿 A 报价单；而 `CROSS` 在 `CommonClient::SendNewOrder`（`main/CommonClient.cpp:998-1001`）被映射成 **`FAK`（立即成交否则撤销）**，其他类型才是 `DAY`。所以对冲单**本来就不挂单**，我们的 `IOC` 与权威等价；`:229-241` 是对已死 `CROSS` 单的兜底（`MATCH` 在本 build 里没有任何发送点） | 无差异（原实现正确） |
 | D3 | ~~无回撤止损~~ **我最初读错了**：权威 `:1427` 在 `UpdateNetPnl` 里只**记日志 + SendMonitorStratDetail 告警**，并不停策略。现在已实现为同语义的 `fasttrade.risk.drawdown` 事实（每次越界报一次，恢复后重新布防），模型键 `MAX_DRAWN_DOWN` 已映射 | 已对齐 |
 | D4 | ~~`FADE_TICKS` 未从模型读~~ **已修**：作为模型键映射到 `fadeTicks` | 已消除 |
 | D5 | 偏斜分母用 `max(BID_MAX_SIZE,ASK_MAX_SIZE)` 而非 `MAX_SIZE*lotSize` | 中：偏斜幅度偏差 |
@@ -97,11 +97,16 @@
    `MIN_TRADE_TICK`/`CROSS`）只出现在共享模型文件里，权威 pair 路径不读——第一次统计
    把它们算成缺口，数字被放大。
 
-**两次读错的地方**（写进这里提醒后来者，权威的注释不可信）：
+**三次读错、两次改错的地方**（写进这里提醒后来者）：
 
 - `:229-241` 上方的注释写"如果第二条腿有对冲未成交的单子，第一条腿全部撤单"，但代码撤的是
   腿 A 自己的 `CROSS`/`MATCH` 单——注释与代码不一致，我信了注释；
-- `MAX_DRAWN_DOWN` 看起来像止损，实际只是日志 + 监控告警，不改策略状态。
+- `MAX_DRAWN_DOWN` 看起来像止损，实际只是日志 + 监控告警，不改策略状态；
+- 对冲单：我先按 `CROSS` 这个名字推断"挂单"，还照此改成了 `DAY`+每轮撤——错的。正解在
+  传输层：`CROSS→FAK`。**教训：枚举名只是策略层标签，决定行为的是它到请求字段的映射，
+  必须一路追到 `SendNewOrder` 才算数。**
+
+- 正确结论：对冲单 FAK/IOC，不挂单、不撤；与我们的原实现一致（010 §6.2 case 28）。
 
 防复发：键清单由脚本从权威源码生成并入库（`authority-pair-model-keys.txt`），
 `ModelParamsTest` 断言 30 个键全部有分类结论，未分类即测试失败。
