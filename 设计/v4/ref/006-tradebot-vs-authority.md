@@ -74,11 +74,39 @@
 | D2 | ~~对冲期间继续报腿 A~~、~~对冲单挂单~~ **两次都读错了**。权威 `:229-241` 撤的是 `CROSS`/`MATCH` 单，不是腿 A 报价单；而 `CROSS` 在 `CommonClient::SendNewOrder`（`main/CommonClient.cpp:998-1001`）被映射成 **`FAK`（立即成交否则撤销）**，其他类型才是 `DAY`。所以对冲单**本来就不挂单**，我们的 `IOC` 与权威等价；`:229-241` 是对已死 `CROSS` 单的兜底（`MATCH` 在本 build 里没有任何发送点） | 无差异（原实现正确） |
 | D3 | ~~无回撤止损~~ **我最初读错了**：权威 `:1427` 在 `UpdateNetPnl` 里只**记日志 + SendMonitorStratDetail 告警**，并不停策略。现在已实现为同语义的 `fasttrade.risk.drawdown` 事实（每次越界报一次，恢复后重新布防），模型键 `MAX_DRAWN_DOWN` 已映射 | 已对齐 |
 | D4 | ~~`FADE_TICKS` 未从模型读~~ **已修**：作为模型键映射到 `fadeTicks` | 已消除 |
-| D5 | 偏斜分母用 `max(BID_MAX_SIZE,ASK_MAX_SIZE)` 而非 `MAX_SIZE*lotSize` | 中：偏斜幅度偏差 |
+| D5 | ~~偏斜分母~~ **我改错了、已回滚**：`SetThresholds`（`:1266-1277`）分两支，两条腿都 `sendInLots` 时用 `max(BID_MAX_SIZE,ASK_MAX_SIZE)`；SFE/CFFEX/DCE/ZCE/GFEX/INE 全部 `m_sendInLots=true`（`common/Instrument.cpp`）。`MAX_SIZE*lotSize` 只适用非 sendInLots 品种 | 无差异（原实现正确） |
 | D6 | 百分比下单族（`USE_PERCENT`/`PERCENT_SIZE`/`PERCENT_LEVEL`）未实现 | 中：模型开启即行为不一致（被 D1 放大） |
 | D7 | `BEGIN_SIZE`、`QUOTE_MAX_QTY`、`PRICE_RATIO`、`AGGFLAT_*`、`USE_AHEAD_PERCENT` 未实现 | 低-中：视模型是否使用 |
 | D8 | `daily_init` 的 `2day` 恒 0，读取时拒绝非 0 | 低：我们明确不做两日仓位迁移，但遇到真实旧文件会拒绝启动（已文档化） |
 | D9 | 日志格式：权威 TBLOG 文本，我们 JSONL | 无（工作区要求） |
+
+## 4.1 独立复核（2026-12-09）
+
+两份文档分别交给两个独立 agent 逐条核对权威源码，结论写在这里备查。
+
+| 文档 | 核对条数 | 正确 | 错误 | 无法验证 |
+|---|---|---|---|---|
+| `ref/002` | 52 | 35 | 9（归并 4 个根因） | 8（配置实体不在仓库） |
+| `ref/006` | 27 | 10 | 16（其中 11 条实质） | 1 |
+
+由复核推翻/修正的我的结论（都已改代码或改文档）：
+
+1. **对冲单时长：`IOC`≠`FAK`**。我只追了权威侧 `CROSS→FAK`，没追我们 ORS：
+   `OrderService.cpp:152-159` 把 `IOC` 翻成 `VC_CV + MinVolume=数量`（全成或撤），
+   `:163-170` 才把 `FAK` 翻成 `VC_AV + MinVolume=1`（可部分成交）。已改 `OrderDuration.FAK`。
+2. **偏斜分母**：改错了，已回滚（见 D5）。
+3. **盘前量让价是假对齐**：`QuoteContext.queue` 恒为 `Map.of()`，`useInvisibleBook`
+   从未被写入 → 让价分支永不触发。现改为：INI 里 `USE_INVISIBLE_BOOK=1` 直接启动失败，
+   避免"文档说对齐、实际没接线"。
+4. **拒单上限语义差**：权威超限是 `m_onCancel/m_onFlat/m_Active=false`
+   （`ExecutionStrategy.cpp:483-489`，撤单+平仓+退出）；我们 `StopPlan` 只有
+   `cancelOrders()` 被消费，`hedgeToZero`/`flattenLegA` 无人使用 → 只撤单不平仓。
+5. **收盘停机没接线**：`CloseSchedule` 全仓无调用点，`StopReason.END_OF_DAY` 无触发；
+   control 的 token 5/6（起止时间）我们解析时直接丢弃。
+6. **control 8 token**：权威 8 个 token 即视为双腿（腿 B 无交易所，`:1933`），
+   我们要求 9 个，8 个会被当单腿直接启动失败。
+7. **fee.csv 无表头**：权威按位置取列（`TradeBotUtils.cpp:2478-2486`）且按前缀匹配；
+   我们按列名、要求表头。生产文件有表头所以能用，但「同列名」的说法不成立。
 
 ## 5. 为什么会有这些缺口
 
@@ -106,7 +134,8 @@
   传输层：`CROSS→FAK`。**教训：枚举名只是策略层标签，决定行为的是它到请求字段的映射，
   必须一路追到 `SendNewOrder` 才算数。**
 
-- 正确结论：对冲单 FAK/IOC，不挂单、不撤；与我们的原实现一致（010 §6.2 case 28）。
+- 正确结论：对冲单 **FAK**（不是 IOC、不挂单、不撤）；我们原来用 IOC，
+  在 ORS 里是"全成或撤"，等于整笔对冲被取消 —— 第三次修正，已改代码。
 
 防复发：键清单由脚本从权威源码生成并入库（`authority-pair-model-keys.txt`），
 `ModelParamsTest` 断言 30 个键全部有分类结论，未分类即测试失败。
