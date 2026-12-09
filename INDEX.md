@@ -1,6 +1,6 @@
 # 文档地图
 
-最后更新：2026-12-06
+最后更新：2026-12-09
 
 ## 入口
 
@@ -12,6 +12,7 @@
 | [`LEGACY.md`](LEGACY.md) | legacy 路径映射 |
 | [`handoffs/TEMPLATE.md`](handoffs/TEMPLATE.md) | session 交接模板 |
 | [`handoffs/2026-12-09-authority-docs-01-03-consistency-review.md`](handoffs/2026-12-09-authority-docs-01-03-consistency-review.md) | 权威文档 01–03 与权威代码一致性审查结论与修订清单 |
+| [`handoffs/2026-12-09-selfcontained-session-test.md`](handoffs/2026-12-09-selfcontained-session-test.md) | 会话测试随发布安装；夜盘交易日归属、ORS 启动在途单门禁、清挂单凭据三处修复与 190 复验 |
 
 ## 当前系统
 
