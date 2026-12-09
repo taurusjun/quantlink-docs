@@ -181,7 +181,7 @@ B 历史净仓：+2
 | 对冲触发 | 第一腿成交、敞口阈值、时间条件 | 代码 |
 | 对冲阈值 | `HEDGE_THRES = 1`，当前约 4 手 | `HEDGE_THRES × max(SIZE,BID_SIZE,ASK_SIZE)`，`:131` |
 | 对冲方式 | 主动成交 `CROSS`，在 `CommonClient::SendNewOrder`（`main/CommonClient.cpp:998-1001`）被映射为 **`FAK`（立即成交否则撤销）**，所以对冲单不挂单 | 代码 |
-| 对冲价格 | 第二腿买一/卖一 ± 默认 1 tick | `SLOP` 默认 1 |
+| 对冲价格 | 第二腿 `bidPx[0] − (++m_agg_repeat)·SLOP·tick`（卖）/ `askPx[0] + (++m_agg_repeat)·SLOP·tick`（买）：每轮第一次 1 tick，同轮内再对冲按 2、3…tick 递增且基础 Pairwise 无上限；`m_agg_repeat` 在 `SendOrder` 末尾归零（`:407`） | `:805`/`:824`，`SLOP` 默认 1 |
 | 对冲最大在途单 | 2 个 | 代码硬编码 |
 | 价差失效 | `AVG_SPREAD_AWAY = 20` | 偏离 `20 × tickSize` 时停止 |
 | 最大拒单 | 200 | 代码硬编码 |
