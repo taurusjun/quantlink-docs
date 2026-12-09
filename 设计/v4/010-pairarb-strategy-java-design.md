@@ -152,7 +152,7 @@ record FeeSchedule(
 | `RiskParams` | `rejectLimit`、`maxDrawdown`、`staleAfter` |
 | `SessionParams` | `endTime`、`endTimeAgg` |
 
-**`STAT_DURATION_SMALL > 0` 必须拒绝启动**：权威在 `SetTargetValue:544-545` 会根据成交量 EWMA 计算 `SET_HIGH`，并把平仓时段的 `BEGIN_PLACE/LONG_PLACE` 换成 `*_HIGH` 档（`:547-585`）。本设计未实现这个"高成交量报价档"模式；默认 `STAT_DURATION_SMALL = 0` 时该分支不执行，与设计一致。为避免配置一开就静默偏离，启动时若发现 `> 0` → 策略 `FAILED`，并提示"需单独设计高量模式"。
+**`STAT_DURATION_SMALL` 不设启动门禁**（2026-12-09 修正）：`SET_HIGH` 的写入者是 `GetInstrumentStats`，读取者只有 `SetLinearThresholds`（`:544-602`）与**基类** `SetThresholds`（`:640-698`）；PairArb 用的是 `Pair::SetThresholds:1260`（覆写、不调基类），也不调 `SetLinearThresholds`，所以这条分支在本策略上**不可达**，与配置无关。原设计把它当作"默认关的高量模式"并据此拒绝启动，是对一个不存在的行为设闸——门禁已从实现中删除。另外 `SET_HIGH` 的极性是"成交量**低**才用 `*_HIGH`"（`Exec.cpp:425-428`），此前写成"高成交量档"也是反的。
 
 ### 4.2 公开入口
 
@@ -1593,7 +1593,7 @@ PairwiseArbStrategy.cpp:1102-1133   文件与 DB 用同一个 ss.str()，因此�
 41. PnL 与权威逐项对账（非 perYield）：非法 `perYield` 配置被拒绝；一条腿"开仓 → 部分平 → 全平"全过程中 `feeThisTrade/totalFee/realizedAtFlat/unrealized/legNet` 与权威公式逐项相等。
 42. 未实现必须含平仓成本：多头 `bid` 估值时减去 `bid*sellExchTx*multiplier` 与 `sellExchContractTx`；空头对称。只算 `q*(mark-avg)*mult` 的实现在陡峭盘口下会被测试抓出。
 43. 峰值与回撤：`pairNet` 先更新再比较；`peakPnl` 单调不减；`drawdown = peak - net` 为正值；阈值触发只告警不改变 `Phase`。
-44. 配置门禁：`STAT_DURATION_SMALL > 0` 或合约为 INE/FORTS/KRX/SFE/SGX 时策略启动失败，错误信息指明未覆盖的行为。
+44. 配置门禁：合约交易所不属于 SHFE/DCE/CZCE/CFFEX 时策略启动失败，错误信息指明未覆盖的行为；若 INI 里 `USE_INVISIBLE_BOOK=1` 同样失败（该分支未接线）。`STAT_DURATION_SMALL` **不设门禁**（见 §4.1）。
 
 ## 13. 范围边界
 
@@ -1604,7 +1604,9 @@ PairwiseArbStrategy.cpp:1102-1133   文件与 DB 用同一个 ss.str()，因此�
 - 多配对、跨品种对冲比率、动态配对不在本设计。
 - 交接依赖 `daily_init.<sid>.meta` 旁挂文件（`forTradingDay`/`seq`/`sha256`/`consumedFor`），不修改 `daily_init` 的 header 与列序；meta 缺失视为迁移首日。
 - 本设计**不做状态恢复**，但做崩溃检测：盘中崩溃靠 `meta.consumedFor` 识别，下次启动拒绝自动运行，转人工对账。
-- **只支持"撤单确认 = 全额撤"的交易所**：权威按交易所决定撤单确认是否带数量（`SetCheckCancelQuantity:276-284`、`ProcessCancelConfirm:1921-1930`）。SHFE/DCE/CZCE/CFFEX 属于"不带数量、按剩余量全额撤"，与本设计一致；**INE/FORTS/KRX/SFE/SGX 的撤单确认可只撤部分数量**，需要"部分撤单"状态，本设计不覆盖，配置这些交易所的合约时启动失败。
+- **撤单确认按全额撤处理**：权威按交易所决定撤单确认是否带数量（`SetCheckCancelQuantity:276-284`、`ProcessCancelConfirm:1921-1929`），带数量的一侧是 `FORTS/KRX/INE/SFE/SGX`，其余（DCE/CZCE/CFFEX）用剩余量；注意权威代码里**没有 `SHFE` 这个交易所字符串**，`SFE → CHINA_SHFE`（`common/Instrument.cpp:640-641`），即上期所属于"带数量"的一侧。
+  CTP 的撤单确认是全撤（撤单即终结剩余量），因此对 CTP 各交易所，本设计的"全额撤"语义与权威等价；`ExecutionEvent.Canceled` 暂不携带数量。
+  若将来接非 CTP 场馆或实测出现部分撤回报，需要给 `Canceled` 加 cancelledQty 并实现部分撤状态。当前门禁：只支持 SHFE/DCE/CZCE/CFFEX。
 - 支持 `Stop` / `Resume` / `ReloadThresholds` 三个控制事件；`Resume` 只恢复内存状态，不重读 `daily_init`，并把 meta 的 `dirty` 置真。
 - 009 的共享 SPI 修订在后续文档进行，010 只定义 PairArb 的领域模型。
 

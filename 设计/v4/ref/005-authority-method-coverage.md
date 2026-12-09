@@ -16,6 +16,7 @@
 | `unreachable` | 有调用点，但在 CTP/PairArb 路径上走不到（注明原因） |
 | `out-of-scope` | 属其它策略（期权/ETF/动量等），PairArb 不用 |
 | `unexamined` | 本轮未细读，风险未定（诚实标注，供下一轮补） |
+| `gap（默认关）` | 行为存在、默认配置下不触发，开启即与权威不一致 |
 
 "可达"按 `PairParallel` 实际路径判断：`main.cpp` 的 `IndicatorCallBack`/`ORSCallback` 入口 + `CommonClient` 的分发 + PairArb 覆写后的调用链。
 
@@ -24,10 +25,10 @@
 | # | 方法 | 行 | 状态 | 覆盖/说明 |
 |---|---|---|---|---|
 | 1 | `LoadMatrix` | 145 | `dead` | 只有定义；构造与保存都用 `LoadMatrix2`/`SaveMatrix2` |
-| 2 | `LoadMatrix2` | 170 | `ported` | §9.3 读取；注意它按数据行 `TokenCount` 遍历 header，数据行更长会越界 |
+| 2 | `LoadMatrix2` | 170 | `ported` | §9.2 读取（不是 §9.3）；它按数据行 `TokenCount` 遍历 header，数据行更长会越界 |
 | 3 | `SendOrder` | 204 | `ported` | §6.1 周期七步 + §6.2 路径 1（尾部无条件 `Hedge()`） |
 | 4 | `HandlePassOrder` | 412 | `dead` | 函数体整段注释，调用点 `:585` 也被注释 |
-| 5 | `HandleAggOrder` | 427 | `ported` | 调用点 `:608`（回报处理）；对应 §5.4 成交入账 + §6.2 对冲触发 |
+| 5 | `HandleAggOrder` | 427 | `monitor` | 复核修正：函数体只做 `buyAggOrder--/sellAggOrder--`（`:429-431`），这两个计数在 PairArb 里从不自增、也无人读；成交入账在 `ProcessTrade`（`Exec.cpp:1985`），对冲触发在 `Pair.cpp:631-637` |
 | 6 | `SendNewOrderOnDeactiveTrade` | 448 | `ported` | §7.1 `STOPPED` 后反向单（该腿对手方向、`1*SLOP`） |
 | 7 | `ORSCallBackDeactive` | 476 | `ported` | §7.1 同上 |
 | 8 | `SendCancelOrderOnDeactiveConfirm` | 498 | `ported` | §7.1 停止后撤单 |
@@ -52,7 +53,7 @@
 | 27 | `HandleSquareoffNow` | 1051 | `ported` | §7.1 撤单 + 保存 |
 | 28 | `SaveMatrix` | 1071 | `dead` | 只有定义；`:1066` 调的是 `SaveMatrix2` |
 | 29 | `SaveMatrix2` | 1095 | `ported` | §9.4 写入协议（文件先、DB 后） |
-| 30 | `CalcPendingNetposAgg` | 1147 | `dead` | `:643` 算了但返回值被丢弃，未进入 `Exposure()` |
+| 30 | `CalcPendingNetposAgg` | 1147 | `dead` | 有调用点（`:643`）但返回值被丢弃，未进入 `Exposure()`；按"无副作用即无行为"判 dead |
 | 31 | `GetBidPrice_first` | 1160 | `ported` | §6.1.2 invisible-book 改善（买向） |
 | 32 | `GetAskPrice_first` | 1180 | `ported` | §6.1.2 卖向 |
 | 33 | `GetBidPrice_second` | 1200 | `dead` | 只有定义，无调用（leg B 不被动报价） |
@@ -74,32 +75,32 @@
 | 3 | `SendMonitorStratPNL` | 203 | `monitor` | 同上（PNL） |
 | 4 | `SendMonitorStratStatus` | 235 | `monitor` | 同上（STATUS） |
 | 5 | `SendMonitorStratCancelSts` | 256 | `monitor` | 撤单统计 |
-| 6 | `SetCheckCancelQuantity` | 276 | `implicit` | 按交易所设 `m_checkCancelQuantity`：true=FORTS/KRX/**INE**/SFE/SGX，撤单确认用 `response.Quantity`（可部分撤）；false=SHFE/DCE/CZCE/CFFEX，用 `order.openQty`（全额撤，`:1921-1930`）。我们只实现全额撤语义 → **INE 需补** |
+| 6 | `SetCheckCancelQuantity` | 276 | `gap` | 复核修正名单：true=FORTS/KRX/INE/**SFE**/SGX，用 `response.Quantity`（可部分撤，`:1921-1929`）；false=DCE/CZCE/CFFEX，用 `order.openQty`。**SFE 就是上期所**（`common/Instrument.cpp:640-641`），全仓没有把 `"SHFE"` 当交易所字符串用的地方 —— 原文「INE 需补、SHFE 不受影响」把上期所漏在闸门外。我们 `LegLedger.onCanceled(long)` 只做全额撤，`ExecutionEvent.Canceled` 也不带数量；CTP+上期所实盘是否真会部分撤无法从源码判定 |
 | 7 | `Reset` | 286 | `dead` | 只被 Indicator 对象调用（`option->Reset()`），`ExecutionStrategy::Reset` 无调用点 |
-| 8 | `GetInstrumentStats` | 407 | `gap（默认关）` | `SetTargetValue:544-545` 在 `STAT_DURATION_SMALL>0` 时调用，算成交量 EWMA → `SET_HIGH` → 切换 `BEGIN_PLACE_HIGH/LONG_PLACE_HIGH` 等报价档（`:547-585`）。默认 `STAT_DURATION_SMALL=0`（`TradeBotUtils.h:309`）故与现设计一致；**开启即行为偏离，设计未覆盖** |
+| 8 | `GetInstrumentStats` | 407 | `unreachable` | 复核修正：真正会切档的是 `SetLinearThresholds:544-602` 与**基类** `SetThresholds:640-698`，`SetTargetValue` 里没有这些行；两函数在 arb 上都不执行（`Pair::SetThresholds:1260` 覆写且不调基类，`SetLinearThresholds` 只被 Modify/Passive/AntiDime 调用）。默认 `STAT_DURATION_SMALL=0`（`TradeBotUtils.h:309`）。另：`SET_HIGH` 的极性是**成交量低**才用 `*_HIGH`（`Exec.cpp:425-428`），与原文「高成交量档」相反 |
 | 9 | `SetTargetValue` | 431 | `ported` | §6.1 的周期入口（`IndicatorCallBack` → `SendOrder`） |
-| 10 | `GetOptionType` | 493 | `out-of-scope` | 期权专用 |
+| 10 | `GetOptionType` | 493 | `implicit` | 复核修正：PairArb 停止路径与 Extra 每单都调（`Pair.cpp:471/506`、`Extra.cpp:232/322`），只是恒返回期货类型；不是"期权专用" |
 | 11 | `SetLinearThresholds` | 509 | `out-of-scope` | 其它策略 |
-| 12 | `SetThresholds` | 604 | `ported` | 被 PairArb 覆写；基类版本不用于 arb |
+| 12 | `SetThresholds` | 604 | `unreachable` | 复核修正：`Pair.cpp:226` 是虚调用 → 走 `Pair::SetThresholds:1260`，全仓无基类限定调用；基类语义（`MAX_SIZE*lotSize`、`SET_HIGH`）在 arb 上不生效 |
 | 13 | `SetQuantAhead` | 700 | `unreachable` | CTP 无逐笔字段；`USE_AHEAD_PERCENT` 默认关；见 010 §6.1.2 |
-| 14 | `AuctionCallBack` | 768 | `out-of-scope` | PairArb 不调用 |
-| 15 | `MDCallBack`（基类） | 783 | `unreachable` | PairArb 覆写且不调基类 |
+| 14 | `AuctionCallBack` | 768 | `out-of-scope` | 复核修正理由：会被 `main.cpp:272-278` 无条件分发到，但基类体只对 `BOVESPA` 生效（`Exec.cpp:771`），CTP 上是空操作 —— 结论仍是不用实现 |
+| 15 | `MDCallBack`（基类） | 783 | `unreachable` | PairArb 覆写且不调基类（复核确认） |
 | 16 | `AddtoCache` | 834 | `implicit` | 由 §5.3 `OrderBook` 覆盖 |
 | 17 | `ProcessSelfTrade` | 848 | `out-of-scope` | PairArb 不调用 |
-| 18 | `ORSCallBack`（基类） | 964 | `unreachable` | PairArb 覆写 |
+| 18 | `ORSCallBack`（基类） | 964 | `ported`（可达） | 复核修正（本轮最危险的错）：`ExtraStrategy` **没有**覆写 `ORSCallBack`，`Pair.cpp:588/609` 的 `m_firstStrat->ORSCallBack(...)` 静态绑定到基类 → 执行 `Exec.cpp:992-1161` 整段回报分发（`ProcessTrade`/`ProcessCancelConfirm`/`ProcessNewReject`/`ProcessCancelReject`），并内含 `ORDERS_PER_DAY_LIMIT_WARNING → onExit/onCancel/onFlat`（`:1130-1137`）与 `..._REJECT → exit(1)`（`:1138-1143`） |
 | 19 | `SendAlert` | 1164 | `implicit` | 由 `FactOutbox` + health 覆盖 |
 | 20 | `RemoveOrder` | 1178 | `implicit` | 由 §5.3 终态保留策略覆盖（不立即删） |
 | 21 | `CalculatePNL(buy,sell)` | 1218 | `ported` | §5.5（`perYield` 分支已排除） |
-| 22 | `GetBidPrice` | 1228 | `implicit` | 报价价选择并入 §6.1 |
-| 23 | `SendBidOrder` | 1314 | `implicit` | 并入 §6.1 报价 |
-| 24 | `GetAskPrice` | 1360 | `implicit` | 同 `GetBidPrice` |
-| 25 | `SendAskOrder` | 1445 | `implicit` | 同 `SendBidOrder` |
+| 22 | `GetBidPrice` | 1228 | `unreachable` | 复核修正：只在 `price == 0` 时调用（`Extra.cpp:69/121/151/182`），PairArb 传的价恒非 0 |
+| 23 | `SendBidOrder` | 1314 | `unreachable` | 复核修正：Pair/Extra 只调 `SendBidOrder2`/`SendNewOrder` |
+| 24 | `GetAskPrice` | 1360 | `unreachable` | 同 `GetBidPrice` |
+| 25 | `SendAskOrder` | 1445 | `unreachable` | 同 `SendBidOrder` |
 | 26 | `fillFixedFields` | 1490 | `implicit` | 由 contract 编码替代 |
 | 27 | `SendNewOrder` | 1525 | `ported` | §8 `ExecutionCommandGateway` + §4.3 `quantAhead` 种子 |
-| 28 | `DumpOurBook` | 1613 | `out-of-scope` | 调试转储 |
-| 29 | `DumpIndicators` | 1634 | `out-of-scope` | 调试转储 |
-| 30 | `DumpMktBook` | 1644 | `out-of-scope` | 调试转储 |
-| 31 | `DumpStratBook` | 1651 | `out-of-scope` | 调试转储 |
+| 28 | `DumpOurBook` | 1613 | `dead` | 复核修正：调用点全被注释 |
+| 29 | `DumpIndicators` | 1634 | `dead` | 复核修正：调用点全被注释 |
+| 30 | `DumpMktBook` | 1644 | `dead` | 复核修正：调用点全被注释 |
+| 31 | `DumpStratBook` | 1651 | `dead` | 复核修正：无任何调用点 |
 | 32 | `SendModifyOrder` | 1658 | `out-of-scope` | PairArb 不发改单（`MODIFY_*` 收到即 FAILED） |
 | 33 | `SendCancelOrder`（价格版） | 1721 | `ported` | §6.6 退避 + 状态门 |
 | 34 | `SendCancelOrder`（ID 版） | 1747 | `ported` | §6.6（`CROSS` 直接 return false） |
@@ -111,24 +112,27 @@
 | 40 | `ProcessTrade` | 1985 | `ported` | §5.4 入账 + §5.5 费用累加 |
 | 41 | `CalculatePNL()` | 2126 | `ported` | §5.5 估值（含平仓成本） |
 | 42 | `CalcStopSignalValue` | 2153 | `out-of-scope` | 其它策略 |
-| 43 | `GetTradeTime` | 2169 | `ported` | 直接被 PairArb 用于 `m_lastTradeTime`（`:547`，waiting-stop 对冲间隔）；Live 取 `getcurtime()`、Sim 取 `m_localTS` —— 我们的时钟源规则（§6.2）与之一致 |
+| 43 | `GetTradeTime` | 2169 | `ported` | 直接被 PairArb 用于 `m_lastTradeTime`（`:547`，waiting-stop 对冲间隔）；Live 取 `getcurtime()`、Sim 取 `m_localTS`。**复核修正**：010 §6.2 把"时钟源不一致"记作刻意偏离，不能说"与之一致" |
 | 44 | `CheckSquareoff` | 2177 | `unreachable` | PairArb 覆写 `MDCallBack`，唯一调用点走不到 |
 | 45 | `RoundWorse` | 2370 | `out-of-scope` | 期权报价取整 |
 | 46 | `HandleSquareoff`（基类） | 2382 | `unreachable` | PairArb 覆写 |
-| 47 | `SendSweepOrder` | 2458 | `out-of-scope` | sweep 策略 |
+| 47 | `SendSweepOrder` | 2458 | `gap（默认关）` | 复核修正：`Exec.cpp:1046-1050`，`m_sweepStrategy` 默认 0（`TradeBotUtils.h:670`） |
 | 48 | `HandleTimeLimitSquareoff` | 2462 | `out-of-scope` | 时限平仓，PairArb 不用 |
 
-**小结**：48 个方法中 `ported` 12、`implicit` 9、`monitor` 5、`unreachable` 5、`out-of-scope` 15、`dead` 1、`gap（默认关）` 1。
+**小结**（2026-12-09 复核后重数）：48 个方法中 `ported` 12、`implicit` 8（`GetOptionType` 由 out-of-scope 改判）、`monitor` 5、`unreachable` 9（新增基类 `SetThresholds`、`GetBidPrice`/`SendBidOrder`/`GetAskPrice`/`SendAskOrder`，`ORSCallBack` 改判可达）、`out-of-scope` 10、`dead` 5（4 个 `Dump*` + `Reset`）、`gap（默认关）` 3（`ProcessSelfTrade`、`SendSweepOrder`、`SetCheckCancelQuantity`）。
 
 ## 3. 结论
 
-1. **行为级覆盖是完整的**：`ported` 42 个方法（31 + 11）覆盖了报价、对冲、风控、停止、PnL、交接六条主链路。
-2. **`unreachable` 的 5 个方法要写进实现评审**，避免实现者按基类语义去补：`CheckSquareoff`、基类 `MDCallBack`/`ORSCallBack`/`HandleSquareoff`、`SetQuantAhead`。
-3. **`dead` 的 6 个方法不要照抄**：`LoadMatrix`、`HandlePassOrder`、`SaveMatrix`、`CalcPendingNetposAgg`、`GetBidPrice_second`、`GetAskPrice_second`。
-4. **补完 4 个 `unexamined` 后有两个真发现**：
-   - `GetInstrumentStats` 是**未覆盖的行为**（高成交量模式切报价档），默认关所以不暴露；一旦某个生产配置写了 `STAT_DURATION_SMALL>0`，我们就和权威不一致 → 需要决定"补实现"还是"配置即 fail closed"。
-   - `SetCheckCancelQuantity` 显示 **INE 的撤单确认可带部分数量**，我们只实现了全额撤语义 → 交易 INE 前必须补，SHFE/DCE/CZCE/CFFEX 不受影响。
+1. **行为级覆盖是完整的**：`ported` 43 个方法（31 + 12）覆盖了报价、对冲、风控、停止、PnL、交接六条主链路。
+2. **`unreachable` 的方法要写进实现评审**，避免实现者按基类语义去补：`CheckSquareoff`、基类 `MDCallBack`/`HandleSquareoff`、`SetQuantAhead`、基类 `SetThresholds`、基类 `GetBidPrice`/`SendBidOrder`/`GetAskPrice`/`SendAskOrder`、`GetInstrumentStats`。**基类 `ORSCallBack` 不在此列**（可达，见下）。
+3. **`dead` 的 7 个方法不要照抄**：`LoadMatrix`、`HandlePassOrder`、`SaveMatrix`、`CalcPendingNetposAgg`、`GetBidPrice_second`、`GetAskPrice_second`、`Reset`（另有 4 个 `Dump*`）。
+4. **原「两个真发现」复核后一个被推翻、一个被修正**（详见 `ref/006 §4.1`）：
+   - `GetInstrumentStats`：**在 PairArb 上不可达**，不是"默认关的 gap"。切档代码在 `SetLinearThresholds`/基类 `SetThresholds`，arb 两个都不执行；`SET_HIGH` 的极性还是"成交量**低**才用 `*_HIGH`"。据此在 010 §4.1 给 `STAT_DURATION_SMALL>0` 设启动门禁，是对一个不存在的行为设闸 —— 已删除该门禁。
+   - `SetCheckCancelQuantity`：机制成立，但名单写成 `FORTS/KRX/INE/SFE/SGX`，**SFE 就是上期所**（`Instrument.cpp:640-641`），原文"SHFE 不受影响"是反的；`ExecutionEvent.Canceled` 也不带数量，部分撤语义尚未实现。
 5. `GetTradeTime`（成交时延）与 `Dump*` 若要用于运维，归 `FactOutbox` 通道，不进交易逻辑。
+6. **非行为声明**（有声明、无定义，全仓无调用）：`SendHedgeOrder`、`RemoveOpenDelta`、`SendInLots`、`CancelPassiveHedgeOrders`、`CancelIOCHedgeOrders`、`eraseFromOrderMap`。不要当漏项追；另 `ExecutionStrategy::HandleSquareON`（头内 inline）可达（`Pair.cpp:1023`），只是监控上报。
+
+7. **2026-12-09 独立复核**：87 个方法行号 **0 错**；状态勘误 14 条（5 条实质）已按上表修正；内部一致的四处（`ported 42/31+11`、`dead 6`、`4 个 unexamined`、"只允许七种状态"却用了第八种）已一并改正。本表现在可以作为实现基线。
 
 ## 4. 维护规则
 
