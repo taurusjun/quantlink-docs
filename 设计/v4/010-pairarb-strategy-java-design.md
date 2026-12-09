@@ -957,6 +957,17 @@ exposure < 0：买入 leg B
 
 **已知盲区**：`AVG_SPREAD_AWAY` 与收盘检查都只在 leg A tick 更新（§6.1）。leg B 单边卡死（停牌、换月、行情断）时，报价周期照跑、深度价照变，但价差偏离与收盘判定不会触发。必须由 `onTimer`（§6.4）兜住：leg A 无 tick 超过 `staleAfter` 时暂停报价，收盘检查走定时器而不是只依赖行情。
 
+**收盘时刻的日期基准**：两个窗口的绝对时刻 = `tradingDay + sessionEnd - 3min` 与 `tradingDay + sessionEnd`，与权威一致（`TradeBotUtils.cpp:2681` 把 `m_endTime` 钉在 `m_currDate` 当天）。
+
+`tradingDay` 是**交易所交易日，不是日历日**（同 §9.4）：夜盘 21:00 起属于次一交易日。两处用它：
+
+- 收盘窗口的绝对时刻（本节）；
+- 快照的 `forTradingDay = tradingDay + 1`（§9.4）。
+
+`--trading-day` 显式给出时以它为准；省略时按 control 行的窗口推断——窗口的结束时刻不晚于开始时刻即跨零点的夜盘，此时若当前本地时间已过窗口开始，交易日取日历日 + 1，否则取日历日。`--bootstrap` 走同一条推断。按日历日取会让 02:30 落在过去，策略一启动就进 `EXITING`；快照也会把归属日写成错误的日历日。
+
+窗口时刻一律按 `Asia/Shanghai` 解释（`TradingDay.SESSION_ZONE`），不依赖进程默认时区。
+
 ### 6.4 定时任务
 
 `TimerEvent` 定义为 `record TimerEvent(Instant tickAt, Duration period)`，由运行时每 1s 投递一次，不做秒内对齐；各超时阈值来自 `SessionParams`/`RiskParams`，不硬编码。

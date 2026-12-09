@@ -222,7 +222,7 @@
 | 2 | `tValue` 外部价差偏移 | 权威从共享内存 `tvar` 读（`003` §2.4），生产者是外部进程；我们的 `SetExternalOffset` 无生产者（G7） | 明确该偏移的生产方与取值范围 |
 | 3 | flow-control 窗口的真实行为 | 时间戳存 `int`（`003` §3.9），`+NANOS_PER_SEC` 可能溢出；我们的 1 秒窗口与它无关（D14） | 实测旧系统是「不生效」还是「永久抑制」，据此判断 1 秒窗口是否可比 |
 | 4 | 旧 ORS 对 FAK 的交易所支持 | `CommonClient` 只写 `Duration`（`003` §3.6），交易所适配不在 tbsrc | 查旧 ORS 源码或实盘回报；我们侧限制见 G1 |
-| 5 | 撤单拒在实盘的触发场景与数量字段 | 撤单拒的 `Quantity` 与「订单是否还在簿上」取决于 ORS/CTP 适配；策略侧不据此补记（`PairArbStrategy.java` 传 `false`） | 在 190 上撤一笔刚提交、尚未确认的单，确认回报类型与数量 |
+| 5 | 撤单拒在实盘的触发场景与数量字段 | 撤单拒的 `Quantity` 与「订单是否还在簿上」取决于 ORS/CTP 适配；策略侧不据此补记（`PairArbStrategy.java` 传 `false`）。190 夜盘已见 CTP 以 `New not found for Cancel request` 拒撤（每场 3–8 笔），但回报里的数量字段仍未核对 | 按 ORS 日志里该笔的 `order_id` 拉出对应 `ors.response`，核对 `Quantity` 是否为 0 |
 | 6 | 生产模型文件的合约行首 token 形态 | 仓库只有样例（`app/ModelFile.java:20` 的 `ag_F_8_SFE` 形式）与权威样例模型，没有生产模型文件 | 取生产模型核对首 token 是否与 control 符号逐字一致（D6） |
 | 7 | 我们的 ORS 与旧 ORS 在 `MinVolume`/`TimeCondition` 上是否等价 | 旧 ORS 不在本文范围 | 用同一 `Duration` 组合在两个 ORS 上各发一笔，比对回报 |
 | 8 | 退出期的 10 次 FAK 预算在实盘是否够用 | 成不成取决于盘口深度与 FAK 成交率，源码只能给出上限（`PairArbStrategy.java:92`） | 制造敞口后触发 stop，统计 `fasttrade.exit.hedge` 次数与收盘时的残留仓位（D10） |

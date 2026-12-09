@@ -1,6 +1,6 @@
 # 当前状态
 
-最后更新：2026-12-06
+最后更新：2026-12-09
 
 ## 当前目标
 
@@ -60,6 +60,26 @@
 | `quantlink-docs` | v4 current | `设计/v4/` |
 
 ## 当前焦点（2026-12-09）
+
+夜盘自包含会话测试与复验，交接见 `handoffs/2026-12-09-selfcontained-session-test.md`。
+
+**会话测试随发布安装**：`deploy.sh` 打包 `scripts/session-test.sh` 并安装为
+`/opt/quantlink/fasttrade/bin/quantlink-session-test.sh`；TradeBot 输入（`tradebot.cfg`、
+control 行、模型、`fee.csv`）由 `FASTTRADE_CONFIG_DIR` 打进 release，首次安装落到
+`/etc/quantlink/fasttrade/`、已存在不覆盖。190 上的两个手拷脚本（`pm-`/`night-session-test.sh`）
+已删除：它们调用 `tb.properties` 且不传 `--control`，夜盘那场整场没起来。
+
+**复验中修掉三个缺陷**（190，release `…20261209T145927Z`）：
+
+| 缺陷 | 现象 | 修复 |
+|---|---|---|
+| 夜盘交易日取日历日 | 22:05 启动 0.3 秒后 `END_OF_DAY` 进 `EXITING`；`--bootstrap` 写错归属日 | `app/TradingDay.java`：跨零点窗口取日历日 + 1，收盘窗口/`--bootstrap`/快照归属日三条路径统一 |
+| ORS 被自己订单阻断启动 | `ors.startup.blocked`，`order_refs` 指向本进程 15ms 前发的报价 | `OpenOrderGuard` 排除本会话 `SessionID`；日志 `count`/`order_refs` 只计真正在途的行 |
+| 清挂单缺凭据 | 脚本调 `cancel-live-orders` 报 `缺少配置项: ctp.password` | 从 ORS 实例配置导出 `CTP_*`，不做第二份凭据副本 |
+
+修后同一脚本：`cancel pass rc=0 (canceled=1 remaining=0)`、`ors.startup.orders_flat`、
+38 笔报价全部接受、0 拒单、`health ready=true`。遗留：每场 3–8 笔 `New not found for Cancel request`、
+撤单突发时 16 次 RMS `100107`、本场 0 成交（静默行情）。
 
 SimNow 委托链路排查，交接见 `handoffs/2026-12-09-simnow-order-path.md`。
 

@@ -11,6 +11,7 @@
 | [`DECISIONS.md`](DECISIONS.md) | 跨 repo 决策与原因 |
 | [`LEGACY.md`](LEGACY.md) | legacy 路径映射 |
 | [`handoffs/TEMPLATE.md`](handoffs/TEMPLATE.md) | session 交接模板 |
+| [`handoffs/2026-12-09-authority-docs-01-03-consistency-review.md`](handoffs/2026-12-09-authority-docs-01-03-consistency-review.md) | 权威文档 01–03 与权威代码一致性审查结论与修订清单 |
 
 ## 当前系统
 
