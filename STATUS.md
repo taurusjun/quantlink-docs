@@ -61,7 +61,14 @@
 ## 当前焦点（2026-12-09）
 
 SimNow 委托链路排查，交接见 `handoffs/2026-12-09-simnow-order-path.md`。
-**阻塞点**：新单被交易所拒绝，`ors.order.rejected` 缺 `ErrorID`/`ErrorMsg`，无法定位原因；下一步先补这条日志。
+
+**拒单根因已定位**：TradeBot 把 `exchangeType` 传成 0，ORS 因此把 ag 单当非 SHFE：
+平今标志发错、撤单 `ExchangeID` 为空。修复在 ors `a0ac443`（交易所代码解析 + SHFE 常量
+49→57），045 拒单日志已补（`6656629`），fasttrade 节流/撤单时机见 `2664b22`。
+20/20 ORS 单测在 190 通过；release `…20261209T041212Z` 已安装，MANIFEST 带 `source.*` 内容摘要。
+
+**待验证**：下午盘 13:28 自动长测（`/root/tbtest/pm-session-test.sh`），判据是
+`exchange_resolved` 出现、拒单带 CTP 原文、撤单不再 `New not found`、出现 fill→hedge→snapshot。
 
 ## 下一步
 
