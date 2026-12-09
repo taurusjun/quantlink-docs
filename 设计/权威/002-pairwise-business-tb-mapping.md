@@ -1,4 +1,4 @@
-# Pairwise 业务表与 tb_origin 映射（v4）
+# 002 Pairwise 业务表与 tb_origin 映射（v4）
 
 - 状态：参考记录
 - 日期：2026-12-01
@@ -372,8 +372,8 @@ OPP_QTY 1000
 
 本节的参数覆盖分类与差距结论不在这里复述——按 `README.md` 的归属规则：
 
-- 模型键覆盖分类（30 键：21 已实现 / 3 惰性 / 6 未实现）与输入文件对照 → `006`；
-- 方法可达性（含 `SetCheckCancelQuantity`、`GetInstrumentStats`）→ `005`。
+- 模型键覆盖分类（30 键：21 已实现 / 3 惰性 / 6 未实现）与输入文件对照 → `004`；
+- 方法可达性（含 `SetCheckCancelQuantity`、`GetInstrumentStats`）→ `003`。
 
 ## 6. 不能从配置还原的业务问题
 

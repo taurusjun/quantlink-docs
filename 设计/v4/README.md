@@ -1,7 +1,7 @@
 # v4 设计
 
 - 状态：DRAFT（2026-12-06）
-- TradeBot 设计族：`009`/`010` 定稿（2026-12-06），2026-12-07 独立评审发现 7 项阻断，按 `plans/2026-12-07-tradebot-revision.md` 修订中；`007` 依据、`ref/003`/`004` 调研不改设计结论；`权威/008` 研究已归档
+- TradeBot 设计族：`009`/`010` 定稿（2026-12-06），2026-12-07 独立评审发现 7 项阻断，按 `plans/2026-12-07-tradebot-revision.md` 修订中；`007` 依据、`ref/003`/`004` 调研不改设计结论；`权威/005`（原 008）研究已归档
 - 当前架构：`001-v4-architecture.md`
 - Contract v4 方案：`002-contract-v4.md`
 - ORS v4 实施方案：`003-ors-v4.md`
@@ -9,7 +9,7 @@
 - ORS 代码整理：`005-ors-code-cleanup.md`
 - 数据任务：`006-script-tasks.md`
 - TradeBot 设计依据：`007-tradebot-design-basis.md`
-- 权威代码分析：见独立目录 `设计/权威/`（入口 `README.md`），含 `001` ORS 基线、`002` 业务表映射、`005` 方法覆盖、`006` 差距清单；`008` 行为研究已归档（非依据）
+- 权威代码分析：见独立目录 `设计/权威/`（入口 `README.md`），编号即阅读顺序：`001` ORS 基线、`002` 业务表映射、`003` 方法覆盖、`004` 差距清单；`005` 行为研究已归档（非依据）
 - TradeBot 策略架构：`009-tradebot-strategy-architecture.md`
 - PairArbStrategy Java 设计：`010-pairarb-strategy-java-design.md`
 - ORS 实施计划：`plans/2026-11-26-ors-implementation.md`

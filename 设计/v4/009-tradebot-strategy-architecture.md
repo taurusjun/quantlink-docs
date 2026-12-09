@@ -3,7 +3,7 @@
 - 状态：定稿（2026-12-06 评审通过）；2026-12-07 评审：线程模型（P2）与 READY 门禁（P3）待修订
 - 日期：2026-12-06
 - 范围：TradeBot 多策略组合、事件循环、订单路由、策略 SPI、账本所有权
-- 依据：`001`、`007`、`008`、`010`，以及 `tb_origin` 的 `ExecutionStrategy` / `PairwiseArbStrategy`
+- 依据：`001`、`007`、`权威/005`（原 `008`，已归档）、`010`，以及 `tb_origin` 的 `ExecutionStrategy` / `PairwiseArbStrategy`
 - 不包含：具体策略公式、实现代码、排期
 
 ## 1. 结论
