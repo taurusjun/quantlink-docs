@@ -11,12 +11,26 @@
 
 | 输入 | 权威读取点 | 我们 | 状态 |
 |---|---|---|---|
-| 全局 INI（`EXCHANGES` + 每交易所段） | `main.cpp:443` `Configfile::LoadCfg` | `--config`，段内是 Aeron 流而不是 SHM key | 形状对齐，传输字段不同（本地事实） |
-| control 行 | `TradeBotUtils.cpp:1872/1901` | `--control`，`ControlFile` | 对齐（7–9 token、腿 A `[0]/[2]`、腿 B `[7]/[8]`） |
+| 全局 INI（`EXCHANGES` + 每交易所段） | `main.cpp:455` `Configfile::LoadCfg` | `--config`，段内是 Aeron 流而不是 SHM key | 形状对齐，传输字段不同（本地事实） |
+| control 行 | `TradeBotUtils.cpp:1872/1901` | `--control`，`ControlFile` | 腿 A `[0]/[2]`、腿 B `[7]/[8]` 对齐；**8 token 有差异**：权威视作双腿（腿 B 无交易所，`:1933`），我们要求 9 token，8 个会被判单腿并启动失败 |
 | 模型文件 | `TradeBotUtils.cpp:2065` | control 的 token[1]，`ModelFile`+`ModelParams` | 对齐（合约行 + 大写参数） |
-| 手续费 `fee.csv` | `TradeBotUtils.cpp:2463` | `FEE_FILE`，`FeeFile` | 对齐（同列名、缺行即失败） |
-| 合约规格 | 权威合约定义文件 | product-master `instruments.csv` | 来源不同，语义相同（tick/乘数/交易所，且与 control 交叉校验） |
+| 手续费 `fee.csv` | `TradeBotUtils.cpp:2460` `LoadTCost2`（`:2478-2486` 按位置取 `[1..5]`、前缀匹配，无表头） | `FEE_FILE`，`FeeFile`（按列名、要求表头、精确匹配） | 语义对齐（费率/按手、缺行即失败）；**解析方式不同**：无表头的权威文件我们会解析失败，有表头的生产文件两侧都能用 |
+| 合约规格 | `common/Instrument.cpp:1577`（`/home/hft/tbdata/contractfile`），tick/lot 在 `:1596-1597` | product-master `instruments.csv` | 来源不同、语义相同（tick/乘数/交易所，且与 control 交叉校验） |
 | `daily_init.<id>` | `PairwiseArbStrategy.cpp:24/155` | `DailyInitFormat`，`daily_init.<策略ID>` | 列名对齐；`2day` 见 D8 |
+
+## 1.1 哪些结论可当依据
+
+静态源码分析的结论，按 owner 分工可直接引用；运行时事实另论。
+
+| 文档 | 能证明什么 | 不能证明什么 |
+|---|---|---|
+| `001` ORS 基线 | 三份 ORS 源码的差异（历史记录） | 未做过独立复核；不要作为 ORS 行为的唯一依据 |
+| `002` 配置语义 | 某个配置项/业务项由谁读、怎么用、有无例外（带行号） | 配置**值**（control/model/fee/daily_init 实体不在仓库） |
+| `003` 方法可达性 | 某方法是否存在、是否可达、属于哪个策略（87 个，行号 0 错） | 行为的细节语义（那是 002/004 的事） |
+| `004` 我们的差距 | 我们与权威的差异、未实现项、fail-closed 清单 | 我们代码的最新状态（改动后需回填） |
+| `005`（归档） | 早期研究痕迹 | 不作为依据 |
+
+已知无法从源码判定的项：所有依赖运行时配置/外部文件的**具体值**（control 行内容、model 参数值、fee 费率、daily_init 数值、合约代码随日期生成）、以及 **CTP 实盘是否会给出部分撤单确认**。这些只能靠 190 实测补齐，不能靠读代码定论。
 
 ## 2. 模型参数
 
