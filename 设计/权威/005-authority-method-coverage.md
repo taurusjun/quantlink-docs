@@ -126,7 +126,7 @@
 1. **行为级覆盖是完整的**：`ported` 43 个方法（31 + 12）覆盖了报价、对冲、风控、停止、PnL、交接六条主链路。
 2. **`unreachable` 的方法要写进实现评审**，避免实现者按基类语义去补：`CheckSquareoff`、基类 `MDCallBack`/`HandleSquareoff`、`SetQuantAhead`、基类 `SetThresholds`、基类 `GetBidPrice`/`SendBidOrder`/`GetAskPrice`/`SendAskOrder`、`GetInstrumentStats`。**基类 `ORSCallBack` 不在此列**（可达，见下）。
 3. **`dead` 的 7 个方法不要照抄**：`LoadMatrix`、`HandlePassOrder`、`SaveMatrix`、`CalcPendingNetposAgg`、`GetBidPrice_second`、`GetAskPrice_second`、`Reset`（另有 4 个 `Dump*`）。
-4. **原「两个真发现」复核后一个被推翻、一个被修正**（详见 `ref/006 §4.1`）：
+4. **原「两个真发现」复核后一个被推翻、一个被修正**（详见 `006-tradebot-vs-authority.md §4.1`）：
    - `GetInstrumentStats`：**在 PairArb 上不可达**，不是"默认关的 gap"。切档代码在 `SetLinearThresholds`/基类 `SetThresholds`，arb 两个都不执行；`SET_HIGH` 的极性还是"成交量**低**才用 `*_HIGH`"。据此在 010 §4.1 给 `STAT_DURATION_SMALL>0` 设启动门禁，是对一个不存在的行为设闸 —— 已删除该门禁。
    - `SetCheckCancelQuantity`：机制成立，但名单写成 `FORTS/KRX/INE/SFE/SGX`，**SFE 就是上期所**（`Instrument.cpp:640-641`），原文"SHFE 不受影响"是反的；`ExecutionEvent.Canceled` 也不带数量，部分撤语义尚未实现。
 5. `GetTradeTime`（成交时延）与 `Dump*` 若要用于运维，归 `FactOutbox` 通道，不进交易逻辑。

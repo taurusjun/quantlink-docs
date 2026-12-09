@@ -5,7 +5,7 @@
 - 业务基线：公司 ORS `RequestMsg` / `ResponseMsg` + `tb_origin`
 - 关联：
   - `001-v4-architecture.md`
-  - `ref/001-ors-baseline-comparison.md`
+  - `权威/001-ors-baseline-comparison.md`
 
 ---
 

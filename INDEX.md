@@ -31,6 +31,7 @@
 | 文档 | 状态 |
 |---|---|
 | `quantlink-docs/设计/v4/` | current |
+| `quantlink-docs/设计/权威/` | current；权威代码分析（行为依据、方法覆盖、差距清单），入口 `README.md` |
 | `quantlink-docs/设计/v1..v3/` | superseded，只读 |
 | `quantlink-ors/docs/v3/` | current L0 设计 |
 | `quantlink-fasttrade/docs/v3/` | current L1/L2/L3 |

@@ -9,7 +9,7 @@
 - ORS 代码整理：`005-ors-code-cleanup.md`
 - 数据任务：`006-script-tasks.md`
 - TradeBot 设计依据：`007-tradebot-design-basis.md`
-- PairwiseArbStrategy 研究：`008-pairwise-arb-strategy-research.md`
+- 权威代码分析：见独立目录 `设计/权威/`（入口 `README.md`），含 `001` ORS 基线、`002` 业务表映射、`005` 方法覆盖、`006` 差距清单、`008` 行为研究
 - TradeBot 策略架构：`009-tradebot-strategy-architecture.md`
 - PairArbStrategy Java 设计：`010-pairarb-strategy-java-design.md`
 - ORS 实施计划：`plans/2026-11-26-ors-implementation.md`
@@ -20,11 +20,8 @@
 - ORS 手工撤单工具：`plans/2026-12-08-ors-cancel-live-tool.md`
 - ORS 崩溃可观测性：`plans/2026-12-08-ors-crash-observability.md`
 - 公司 RMS 与我们的差异：`plans/2026-12-08-company-rms-vs-ours.md`
-- ORS 基线比较：`ref/001-ors-baseline-comparison.md`
-- Pairwise 业务表与 tb 映射：`ref/002-pairwise-business-tb-mapping.md`
 - TradeBot 可视化/控制面调研：`ref/003-tradebot-visualization-control-plane.md`
 - PairArb / 配对交易外部代码架构调研：`ref/004-pairarb-industry-architecture-research.md`
-- 权威方法覆盖矩阵：`ref/005-authority-method-coverage.md`
 - Deploy 当前设计：`deploy/version-matrix.md`
 - 日志当前设计：`logging/`
 - SimVenue 当前设计：`simvenue/`
