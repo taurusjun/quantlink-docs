@@ -58,6 +58,11 @@
 | `quantlink-deploy` | data integrated | `docs/version-matrix.md` |
 | `quantlink-docs` | v4 current | `设计/v4/` |
 
+## 当前焦点（2026-12-09）
+
+SimNow 委托链路排查，交接见 `handoffs/2026-12-09-simnow-order-path.md`。
+**阻塞点**：新单被交易所拒绝，`ors.order.rejected` 缺 `ErrorID`/`ErrorMsg`，无法定位原因；下一步先补这条日志。
+
 ## 下一步
 
 0. `plans/2026-12-08-tradebot-implementation.md`：`tradebot` 已完成 M0–M5、M4 交接纯逻辑与 PairArb 编排层，并产出可执行 distribution（127 测试，190 全绿；`--check` 在 190 通过）。日志按 quantlink-java-logging 规范重做（事件名即 event、severity 分层、报价/成交/对冲/停止/快照字段齐全，可从日志还原现场；事件表见 `logging/non-order-log-design.md` §8.3）。剩余：M6 真实链路、M4 的 DB 审计通道与 P6。
