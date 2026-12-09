@@ -1,0 +1,90 @@
+# TradeBot 与权威对照
+
+- 状态：current
+- 日期：2026-12-09
+- 权威：`quantlink-legacy/company/tb_origin/tbsrc`
+- 对象：`Strategies/PairwiseArbStrategy.cpp`、`Strategies/ExtraStrategy.cpp`、`main/TradeBotUtils.cpp`
+
+## 1. 输入文件
+
+| 输入 | 权威读取点 | 我们 | 状态 |
+|---|---|---|---|
+| 全局 INI（`EXCHANGES` + 每交易所段） | `main.cpp:443` `Configfile::LoadCfg` | `--config`，段内是 Aeron 流而不是 SHM key | 形状对齐，传输字段不同（本地事实） |
+| control 行 | `TradeBotUtils.cpp:1872/1901` | `--control`，`ControlFile` | 对齐（7–9 token、腿 A `[0]/[2]`、腿 B `[7]/[8]`） |
+| 模型文件 | `TradeBotUtils.cpp:2065` | control 的 token[1]，`ModelFile`+`ModelParams` | 对齐（合约行 + 大写参数） |
+| 手续费 `fee.csv` | `TradeBotUtils.cpp:2463` | `FEE_FILE`，`FeeFile` | 对齐（同列名、缺行即失败） |
+| 合约规格 | 权威合约定义文件 | product-master `instruments.csv` | 来源不同，语义相同（tick/乘数/交易所，且与 control 交叉校验） |
+| `daily_init.<id>` | `PairwiseArbStrategy.cpp:24/155` | `DailyInitFormat`，`daily_init.<策略ID>` | 列名对齐；`2day` 见 D8 |
+
+## 2. 模型参数
+
+权威 `ThresholdSet` 的赋值在 `TradeBotUtils.cpp:2700-3200`；下面只列 `PairwiseArbStrategy.cpp`/`ExtraStrategy.cpp` 实际用到的键。
+
+### 已对齐（16）
+
+| 模型键 | 权威用法 | 我们的字段 |
+|---|---|---|
+| `BEGIN_PLACE` | 放置起点（`:1168`、`:1285`） | `beginPlace` |
+| `LONG_PLACE` / `SHORT_PLACE` | 库存偏斜的上下限（`:1286-1299`） | `longPlace`/`shortPlace` |
+| `BEGIN_REMOVE` | 撤单起点（`:249`） | `beginRemove` |
+| `LONG_REMOVE` / `SHORT_REMOVE` | 偏斜撤单上下限 | `longRemove`/`shortRemove` |
+| `SIZE` / `MAX_SIZE` | 单层量 / 上限（`MAX_SIZE*lotSize` 作偏斜分母 `:1275`） | `bidSize`/`askSize` 与 `bidMaxSize`/`askMaxSize` 的兜底 |
+| `BID_SIZE` / `ASK_SIZE` / `BID_MAX_SIZE` / `ASK_MAX_SIZE` | 分量参数 | 同名字段 |
+| `MAX_QUOTE_LEVEL` | 报价层数（`:166`） | `maxQuoteLevel` |
+| `SUPPORTING_ORDERS` | 支撑单（`:1200+`） | `supportingOrders` |
+| `ALPHA` | 价差 EWMA 系数 | `alpha` |
+| `AVG_SPREAD_AWAY` | 价差偏离停止（`:872`） | `maxSpreadAwayTicks` |
+| `FIX_SIZE` | VWAP 计算固定量 | `fixSize` |
+| `SLOP` | 价差余量 | `slopTicks` |
+| `HEDGE_THRES` | 对冲触发量 `HEDGE_THRES*lotSize`（`:131`） | `hedgeThresholdLots` |
+
+### 差异（2）
+
+| 键 | 权威 | 我们 | 影响 |
+|---|---|---|---|
+| `FADE_TICKS` | 模型文件读取，控制 VWAP 深度价格 | **未读**，固定默认 1 | 模型里改了不生效 |
+| 偏斜分母 | `MAX_SIZE * lotSize`（`:1275`） | `max(BID_MAX_SIZE, ASK_MAX_SIZE)`，未乘 lotSize（`QuoteParams.skewScale(true,…)`） | 两者不同时偏斜幅度不同 |
+
+### 未实现（7）
+
+`BEGIN_SIZE`、`PERCENT_SIZE`/`USE_PERCENT`/`PERCENT_LEVEL`（百分比下单）、`QUOTE_MAX_QTY`、
+`PRICE_RATIO`、`AGGFLAT_BOOKSIZE`/`AGGFLAT_BOOKFRAC`、`USE_AHEAD_PERCENT`、`MAX_DRAWN_DOWN`。
+
+## 3. 语义
+
+| 行为 | 权威 | 我们 | 状态 |
+|---|---|---|---|
+| 价差基准 | 腿 B 的 `vwap_bid/vwap_ask`（AMQIS-170，`:1314-1339`） | `DepthPrice` 按 `FIX_SIZE`/`FADE_TICKS` 算深度价 | 对齐 |
+| 放置条件 | `LongSpreadRatio < avg − bidPlace`（`:350`） | `longSpread < effective − bidPlace` | 对齐 |
+| 撤单条件 | `LongSpreadRatio > avg − bidRemove`（`:255`） | 同 | 对齐 |
+| 库存偏斜 | `BEGIN + (LONG−BEGIN)*net/maxPos`（`:1286-1299`） | `InventorySkew` 同式（含 net<0 分支） | 对齐（分母见上表） |
+| 对手盘前量 | `m_quantAhead > lotSize` 时让价（`:1166-1180`） | `QueuePosition` + `useInvisibleBook` | 对齐 |
+| 对冲 | 腿 B IOC，`HEDGE_THRES*lotSize` 触发 | `HedgePlanner` + IOC | 对齐 |
+| 拒单上限 | `REJECT_LIMIT 200`（`:7`） | `rejectLimit` 默认 200 | 对齐 |
+| 停止条件 | 价差偏离、拒单上限、回撤、收盘 | 价差偏离、拒单上限、腿 B 拒单、收盘；**无回撤** | 差异（D3） |
+| 对冲期间 | **撤掉腿 A 全部挂单**（`:229-241`，leg B 有 CROSS/MATCH 单即撤） | 仍在 `HEDGING` 阶段跑报价循环，只靠 `CancelStale` | 差异（D2） |
+| 快照 | `SaveMatrix2(daily_init.<id>)` | 原子写 + meta + sha256 | 增强（设计选择） |
+| 日志 | `TBLOG` 文本 | JSONL | 设计选择，不属缺陷 |
+
+## 4. 差异清单（按风险排序）
+
+| # | 差异 | 风险 |
+|---|---|---|
+| D1 | 模型文件里我们**不认识的参数被静默忽略**（fail-open）。例如 `USE_PERCENT 1`、`MAX_DRAWN_DOWN 5000`、`QUOTE_MAX_QTY 1` 都会被丢掉，策略按默认行为继续跑 | 高：模型说「百分比下单/有回撤止损」，实际没有 |
+| D2 | 对冲期间继续报腿 A（权威先撤腿 A） | 高：可能多开仓，对冲敞口与权威不一致 |
+| D3 | 无回撤止损 `MAX_DRAWN_DOWN`（权威 `:1427`） | 高：单边行情不自动停 |
+| D4 | `FADE_TICKS` 未从模型读 | 中：深度价与权威不同 |
+| D5 | 偏斜分母用 `max(BID_MAX_SIZE,ASK_MAX_SIZE)` 而非 `MAX_SIZE*lotSize` | 中：偏斜幅度偏差 |
+| D6 | 百分比下单族（`USE_PERCENT`/`PERCENT_SIZE`/`PERCENT_LEVEL`）未实现 | 中：模型开启即行为不一致（被 D1 放大） |
+| D7 | `BEGIN_SIZE`、`QUOTE_MAX_QTY`、`PRICE_RATIO`、`AGGFLAT_*`、`USE_AHEAD_PERCENT` 未实现 | 低-中：视模型是否使用 |
+| D8 | `daily_init` 的 `2day` 恒 0，读取时拒绝非 0 | 低：我们明确不做两日仓位迁移，但遇到真实旧文件会拒绝启动（已文档化） |
+| D9 | 日志格式：权威 TBLOG 文本，我们 JSONL | 无（工作区要求） |
+
+## 5. 建议顺序
+
+1. **D1**：模型参数白名单——不在实现范围内的键直接 startup 失败（与 010 §4.1 case 44 同一条纪律）；
+2. **D2**：对冲期间先撤腿 A（对齐 `:229-241`）；
+3. **D3**：回撤止损 `MAX_DRAWN_DOWN`；
+4. **D4/D5**：参数保真（`FADE_TICKS`、偏斜分母）。
+
+D6/D7 属于「未实现的功能」，按 D1 的纪律：模型用了就失败，不要假装支持。
