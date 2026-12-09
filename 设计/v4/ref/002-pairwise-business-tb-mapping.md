@@ -179,13 +179,15 @@ B 历史净仓：+2
 | 报价档位 | `MAX_QUOTE_LEVEL = 3` | model |
 | 最大支持订单数 | `SUPPORTING_ORDERS = 2` | 报价侧在途订单限制 |
 | 对冲触发 | 第一腿成交、敞口阈值、时间条件 | 代码 |
-| 对冲阈值 | `HEDGE_THRES = 1`，当前约 4 手 | `max(SIZE,BID_SIZE,ASK_SIZE)=4` |
-| 对冲方式 | 主动成交 `CROSS` | 代码 |
+| 对冲阈值 | `HEDGE_THRES = 1`，当前约 4 手 | `HEDGE_THRES × max(SIZE,BID_SIZE,ASK_SIZE)`，`:131` |
+| 对冲方式 | 主动成交 `CROSS`，在 `CommonClient::SendNewOrder`（`main/CommonClient.cpp:998-1001`）被映射为 **`FAK`（立即成交否则撤销）**，所以对冲单不挂单 | 代码 |
 | 对冲价格 | 第二腿买一/卖一 ± 默认 1 tick | `SLOP` 默认 1 |
 | 对冲最大在途单 | 2 个 | 代码硬编码 |
 | 价差失效 | `AVG_SPREAD_AWAY = 20` | 偏离 `20 × tickSize` 时停止 |
 | 最大拒单 | 200 | 代码硬编码 |
 | 最大亏损配置 | `UPNL_LOSS/STOP_LOSS/MAX_LOSS = 100000` | 配置存在，但当前 Pairwise 主链不执行 |
+| 回撤告警 | `MAX_DRAWN_DOWN`（配置未设） | 仅**日志 + 监控告警**（`:1427`），不停单、不改状态 |
+| 深度价 | `FADE_TICKS` | 模型键，`calculate_vwap_px()`（`:1314`/`:1333`）用它把末档再退 n 个 tick |
 | 交易时段 | 日盘 `0100-0700`，夜盘 `1300-1830` | control |
 | 收盘停止 | 收盘前 3 分钟撤单/停止，前 1 分钟强制停止 | 代码 |
 | 手续费 | 买卖各 `1.005e-05 × 成交金额`，按手费用 0，乘数 15 | fee.csv |
@@ -362,6 +364,20 @@ OPP_QTY 1000
 - `PIL_FACTOR`、`OPP_QTY` 在当前基础 Pairwise 中没有明显使用点。
 
 可以保留为历史参数，但不能把它们当作当前业务规则。
+
+## 5.1 2026-12-09 补充（与 ref/006 对应）
+
+本轮把「配置值 ↔ 代码实际行为」逐条落到读取点，新增/修正三条：
+
+1. `CROSS` 的时长映射在 `CommonClient::SendNewOrder`：`CROSS → FAK`，其余 `DAY`。
+   所以对冲单是「立即成交否则撤销」，`:229-241` 每轮撤 `CROSS`/`MATCH` 只是兜底，
+   不代表对冲单会挂单（`MATCH` 在本 build 里没有任何发送点）。
+2. `MAX_DRAWN_DOWN`：`UpdateNetPnl` 里只 `TBLOG` + `SendMonitorStratDetail`，**不停单**。
+3. `FADE_TICKS` 是模型键，`calculate_vwap_px()` 用它算深度价；`SIZE`/`MAX_SIZE`
+   分别参与对冲阈值（`:131`）和库存偏斜分母（`:1275`）。
+
+参数覆盖的完整分类（30 个键：21 已实现 / 3 惰性 / 6 未实现）、输入文件对照见
+`ref/006-tradebot-vs-authority.md`。
 
 ## 6. 不能从配置还原的业务问题
 
