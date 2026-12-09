@@ -44,6 +44,6 @@
 
 ## 与设计的关系
 
-- 设计序列：`设计/v4/README.md`（架构、contract、ORS、TradeBot 设计、计划）；
+- 设计序列：`../v4/README.md`（架构、contract、ORS、TradeBot 设计、计划）；
 - 本目录的分析结论被设计引用时，引用的应是**结论 + 行号**，不是"权威如此"；
 - 实现侧的差距、未实现项和 fail-closed 门禁清单以 `006` 为准。

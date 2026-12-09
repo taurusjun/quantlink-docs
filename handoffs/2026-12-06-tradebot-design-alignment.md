@@ -34,7 +34,7 @@ quantlink-docs/
   设计/v4/003-ors-v4.md
   设计/v4/004-ors-sdk.md
   设计/v4/007-tradebot-design-basis.md
-  设计/v4/008-pairwise-arb-strategy-research.md
+  设计/权威/008-pairwise-arb-strategy-research.md
   设计/v4/010-pairarb-strategy-java-design.md
   设计/v4/ref/003-tradebot-visualization-control-plane.md
   设计/v4/ref/004-pairarb-industry-architecture-research.md
