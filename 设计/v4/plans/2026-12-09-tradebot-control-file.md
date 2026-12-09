@@ -87,7 +87,7 @@ release 里随 fasttrade 目录放置模板。SimNow 测试用的 control 文件
 | 全局 INI | `main.cpp:443 Configfile::LoadCfg` | `EXCHANGES=` + 每交易所一段（权威段内是 SHM key） | `--config`，段内改放 `ACCOUNT_ID/VENUE_ID/ENVIRONMENT/AERON_DIR/六个 STREAM/MASTER_DIR` |
 | control 行 | `LoadControlList:1872`/`LoadControlFile:1901` | 两腿合约与交易所、模型文件路径、策略 ID | `--control`，已实现 |
 | 模型文件 | `LoadModelFile:2065` | 合约行 + `BEGIN_PLACE/LONG_PLACE/BID_SIZE/ALPHA/AVG_SPREAD_AWAY/SLOP/HEDGE_THRES…` | control 的 token[1]，`ModelParams` 映射到策略内部名 |
-| 手续费 | `LoadTCost:2499`（`ExchTransCharges`）、`LoadTCost2:2463`（`fee.csv`） | 按手/按金额费率 | 尚未接（当前默认 0），列为下一步 |
+| 手续费 | `LoadTCost2:2463`（`fee.csv`） | 按手/按金额费率、乘数、昨结 | `FEE_FILE`，缺行即 startup 失败 |
 | 合约规格 | 权威来自合约定义文件 | 最小变动价位、合约乘数 | product-master `instruments.csv`（已有、已 gate） |
 | 当日状态 | `daily_init.<id>` | 11 列 | 已按权威实现；策略键改为 control 的策略 ID（`daily_init.1`） |
 
