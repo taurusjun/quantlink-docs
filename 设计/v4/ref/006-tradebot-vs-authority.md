@@ -70,10 +70,10 @@
 
 | # | 差异 | 风险 |
 |---|---|---|
-| D1 | 模型文件里我们**不认识的参数被静默忽略**（fail-open）。例如 `USE_PERCENT 1`、`MAX_DRAWN_DOWN 5000`、`QUOTE_MAX_QTY 1` 都会被丢掉，策略按默认行为继续跑 | 高：模型说「百分比下单/有回撤止损」，实际没有 |
+| D1 | ~~模型文件里我们不认识的参数被静默忽略（fail-open）~~ **已修**（fasttrade `见提交`）：已实现的键照常映射；权威 pair 路径同样不读的键（`UPNL_LOSS`/`STOP_LOSS`/`CROSS`/`PRICE_RATIO`/`BEGIN_SIZE`/`QUOTE_MAX_QTY` 等 12 个）在启动时各报一条 `config_notice`；其余（`MAX_DRAWN_DOWN`/`USE_PERCENT`/`AGGFLAT_*`/`USE_AHEAD_PERCENT`）一旦启用就 startup 失败 | 已消除 |
 | D2 | 对冲期间继续报腿 A（权威先撤腿 A） | 高：可能多开仓，对冲敞口与权威不一致 |
 | D3 | 无回撤止损 `MAX_DRAWN_DOWN`（权威 `:1427`） | 高：单边行情不自动停 |
-| D4 | `FADE_TICKS` 未从模型读 | 中：深度价与权威不同 |
+| D4 | ~~`FADE_TICKS` 未从模型读~~ **已修**：作为模型键映射到 `fadeTicks` | 已消除 |
 | D5 | 偏斜分母用 `max(BID_MAX_SIZE,ASK_MAX_SIZE)` 而非 `MAX_SIZE*lotSize` | 中：偏斜幅度偏差 |
 | D6 | 百分比下单族（`USE_PERCENT`/`PERCENT_SIZE`/`PERCENT_LEVEL`）未实现 | 中：模型开启即行为不一致（被 D1 放大） |
 | D7 | `BEGIN_SIZE`、`QUOTE_MAX_QTY`、`PRICE_RATIO`、`AGGFLAT_*`、`USE_AHEAD_PERCENT` 未实现 | 低-中：视模型是否使用 |
@@ -82,7 +82,7 @@
 
 ## 5. 建议顺序
 
-1. **D1**：模型参数白名单——不在实现范围内的键直接 startup 失败（与 010 §4.1 case 44 同一条纪律）；
+1. ~~**D1**：模型参数白名单~~ 已完成（含 `FADE_TICKS` 读取）；
 2. **D2**：对冲期间先撤腿 A（对齐 `:229-241`）；
 3. **D3**：回撤止损 `MAX_DRAWN_DOWN`；
 4. **D4/D5**：参数保真（`FADE_TICKS`、偏斜分母）。
