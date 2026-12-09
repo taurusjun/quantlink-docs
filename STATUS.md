@@ -77,9 +77,11 @@ control 行、模型、`fee.csv`）由 `FASTTRADE_CONFIG_DIR` 打进 release，�
 | ORS 被自己订单阻断启动 | `ors.startup.blocked`，`order_refs` 指向本进程 15ms 前发的报价 | `OpenOrderGuard` 排除本会话 `SessionID`；日志 `count`/`order_refs` 只计真正在途的行 |
 | 清挂单缺凭据 | 脚本调 `cancel-live-orders` 报 `缺少配置项: ctp.password` | 从 ORS 实例配置导出 `CTP_*`，不做第二份凭据副本 |
 
-修后同一脚本：`cancel pass rc=0 (canceled=1 remaining=0)`、`ors.startup.orders_flat`、
-38 笔报价全部接受、0 拒单、`health ready=true`。遗留：每场 3–8 笔 `New not found for Cancel request`、
-撤单突发时 16 次 RMS `100107`、本场 0 成交（静默行情）。
+修后同一脚本（release `…20261209T151717Z`，不跳过 ref 校验，MANIFEST 记录 git 提交）：
+`cancel pass rc=0`、`ors.startup.orders_flat`、44 笔报价全部接受、0 拒单、`health ready=true`。
+遗留：每场 3–9 笔 `New not found for Cancel request`、撤单突发时 16 次 RMS `100107`、
+本场 0 成交（静默行情，被动价未被吃到）；账户持有昨仓，报价全被归为 `CLOSE_YESTERDAY`，
+开仓与成交路径仍未在 190 夜盘验过。
 
 SimNow 委托链路排查，交接见 `handoffs/2026-12-09-simnow-order-path.md`。
 

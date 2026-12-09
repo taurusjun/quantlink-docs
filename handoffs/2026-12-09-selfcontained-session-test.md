@@ -7,10 +7,12 @@
 ## 分支 / 提交
 
 ```text
-quantlink-deploy    main @ 本次提交（session-test.sh、deploy.sh、README、versions/1.0.0.env）
-quantlink-fasttrade main @ 本次提交（TradingDay、快照归属日、会话时区）
-quantlink-ors       main @ 本次提交（启动在途单门禁）
-quantlink-docs      main @ 本次提交（010 §6.3、ORS 启动章节、004、本文件、STATUS）
+quantlink-ors        main @ e422cd6  启动在途单门禁
+quantlink-fasttrade  main @ 2c4737e  交易日归属与快照归属日
+quantlink-deploy     main @ 9c023d1 + 本次  会话测试、输入随发布、版本锁
+quantlink-java-logging main @ b38e71e  service/instance 在线程建立后仍正确（此前已在用但未提交）
+quantlink-simvenue   main @ 812241e  依赖 logging 1.0.2
+quantlink-docs       main @ 本次提交  010 §6.3、ORS 启动章节、004、本文件、STATUS
 ```
 
 ## 文档
@@ -59,12 +61,15 @@ Spec:   quantlink-docs/设计/v4/010-pairarb-strategy-java-design.md §6.3、§9
   tests=179 failures=0 errors=0（新增 TradingDayTest 4 例）
 190 /root/tbtest/src/quantlink-ors: cmake --build build && ctest
   20/20 passed（ctp_open_order_guard 覆盖本会话排除、ctp_startup_query 覆盖自有订单不阻断）
-190 deploy.sh build + install: contract-…_20261209T145927Z 安装成功
+190 deploy.sh build（不跳过 ref 校验）: 七个源仓逐个 `@ <commit>` 校验通过
+190 deploy.sh install: contract-…_20261209T151717Z；MANIFEST 的 source.* 为 git 提交
 190 /opt/quantlink/fasttrade/bin/quantlink-session-test.sh --duration 420
-  cancel pass rc=0 (canceled=1 remaining=0)
-  ORS: ors.startup.orders_flat；38 quote_submitted / 38 accepted / 0 rejected
-  3 × "New not found for Cancel request"（撤单时机，见 004 §3 第 5 项）
+  cancel pass rc=0
+  ORS: ors.startup.orders_flat
+  44 quote_submitted / 44 accepted / 0 order rejected
+  9 × "New not found for Cancel request"（撤单时机，见 004 §3 第 5 项）
   16 × RMS 100107（撤单+新单突发，见 004 §3）
+  fills=0（静默行情，被动价未被吃到）
   health: ready=true, orphanResponses=0, factDropped=0
 ```
 
