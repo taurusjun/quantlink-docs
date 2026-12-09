@@ -21,7 +21,7 @@
 | `002-pairwise-business-tb-mapping.md` | Pairwise 业务表 ↔ `tb_origin` 的配置/代码映射；配置值与代码实际行为分开记 | 参考记录，2026-12-09 复核过 |
 | `005-authority-method-coverage.md` | `PairwiseArbStrategy`(39) + `ExecutionStrategy`(48) 逐方法状态矩阵 | DRAFT，2026-12-09 复核并修正 14 条状态 |
 | `006-tradebot-vs-authority.md` | 我们 vs 权威的差距清单、模型键覆盖分类、三次读错的记录 | current |
-| `权威/008-pairwise-arb-strategy-research.md` | `PairwiseArbStrategy` 的行为研究（研究性质，非实现基线） | DRAFT / research |
+| `权威/008-pairwise-arb-strategy-research.md` | `PairwiseArbStrategy` 的早期行为研究 | **archive**（2026-12-09 归档；结论以 002/005/006 为准，不作为依据） |
 
 ## 判定纪律
 
@@ -55,6 +55,7 @@
 
 规则：
 
+0. `008` 不持有任何事实：它是归档的研究笔记，其结论要么已被 002/005 接替，要么不再成立；
 1. 事实先落到 owner，其它文档只引用，**不复述**；
 2. 结论需要源码依据时，引用行号而不是"权威如此"；
 3. 改完在 `006 §4.1` 记一行：改了哪条事实、依据哪一行。
