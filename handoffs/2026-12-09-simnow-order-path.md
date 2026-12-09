@@ -121,7 +121,7 @@ TradeBot 三处调用点改纳秒，ORS 对量级不符的时间戳告警一次�
 | 5 | cron 与手工启动混用时的 CTP 锁冲突未复现即清理 |
 | 6 | `/root/tbtest/deploy/third_party/{ctp,spdlog}` 是构建机的 vendor 副本，缺失时构建直接失败（现已恢复） |
 | 7 | 策略仍会为「已被 ORS 移除的订单」发撤单，ORS 回 `New not found for Cancel request`（pm3 6 条）；属客户端时机问题，应把该响应当撤单终结而非错误 |
-| 8 | pm3 仍有 1 条 100107，需要看那一笔前后的时间戳序列（可能是同一纳秒内的突发） |
+| 8 | pm3 那 1 条 100107 发生在 14:38:46（停机前 2 秒），是策略 stop 时一次性撤掉全部在途单，约 26 笔撤单落在 1 秒内，超过 firmwide 20 笔/秒——真实超频，不是 bug；策略侧应收敛停机撤单节奏 |
 | 9 | 收盘后 CTP 仍留着活动单，导致 ORS fail-closed 拒启动；`cancel-live-orders` 需要 `openctp-ctp` 与 `DATABASE_URL` 才能跑（本机已装 openctp-ctp） |
 
 ## 复现命令
