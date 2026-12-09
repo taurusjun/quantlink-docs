@@ -5,7 +5,7 @@
 - 取代：v3 的 L0/L1/L2 分层设计
 - 权威业务基线：公司 ORS + `tb_origin`
 - 关联：
-  - `权威/001-ors-baseline-comparison.md`
+  - `权威/ref/001-ors-baseline-comparison.md`
   - `../v3/fasttrade/001-layer-boundaries.md`（历史，不再作为实现基线）
 
 ---
@@ -149,7 +149,7 @@ Aeron 传输参考：当前 quantlink-ors 的 Aeron/发布/订阅实现
 - 它包含 StrategyID、拆单尝试、Dashboard 相关改动
 - 这些不属于“只改 account query”
 
-详见 `权威/001-ors-baseline-comparison.md`。
+详见 `权威/ref/001-ors-baseline-comparison.md`。
 
 ---
 
