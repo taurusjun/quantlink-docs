@@ -71,8 +71,8 @@
 | # | 差异 | 风险 |
 |---|---|---|
 | D1 | ~~模型文件里我们不认识的参数被静默忽略（fail-open）~~ **已修**（fasttrade `见提交`）：已实现的键照常映射；权威 pair 路径同样不读的键（`UPNL_LOSS`/`STOP_LOSS`/`CROSS`/`PRICE_RATIO`/`BEGIN_SIZE`/`QUOTE_MAX_QTY` 等 12 个）在启动时各报一条 `config_notice`；其余（`MAX_DRAWN_DOWN`/`USE_PERCENT`/`AGGFLAT_*`/`USE_AHEAD_PERCENT`）一旦启用就 startup 失败 | 已消除 |
-| D2 | 对冲期间继续报腿 A（权威先撤腿 A） | 高：可能多开仓，对冲敞口与权威不一致 |
-| D3 | 无回撤止损 `MAX_DRAWN_DOWN`（权威 `:1427`） | 高：单边行情不自动停 |
+| D2 | ~~对冲期间继续报腿 A~~ **我最初读错了**：权威 `:229-241` 撤的是**未成交的对冲单**（`CROSS`/`MATCH` 类型，`:550`/`:662`/`:805`），不是腿 A 报价单（腿 A 报价是 `STANDARD`）。真实差异是**对冲单生命周期**：权威的 `CROSS` 单会挂到下一轮再撤，我们的 `IOC` 不挂（010 §6.2 / case 28 的既定决策）→ 我们的对冲成交概率更低 | 行为差异，需决定是否改回挂单 |
+| D3 | ~~无回撤止损~~ **我最初读错了**：权威 `:1427` 在 `UpdateNetPnl` 里只**记日志 + SendMonitorStratDetail 告警**，并不停策略。现在已实现为同语义的 `fasttrade.risk.drawdown` 事实（每次越界报一次，恢复后重新布防），模型键 `MAX_DRAWN_DOWN` 已映射 | 已对齐 |
 | D4 | ~~`FADE_TICKS` 未从模型读~~ **已修**：作为模型键映射到 `fadeTicks` | 已消除 |
 | D5 | 偏斜分母用 `max(BID_MAX_SIZE,ASK_MAX_SIZE)` 而非 `MAX_SIZE*lotSize` | 中：偏斜幅度偏差 |
 | D6 | 百分比下单族（`USE_PERCENT`/`PERCENT_SIZE`/`PERCENT_LEVEL`）未实现 | 中：模型开启即行为不一致（被 D1 放大） |
@@ -83,7 +83,7 @@
 ## 5. 为什么会有这些缺口
 
 机械提取（`tools/extract-authority-keys.sh`）得出：权威 pair 路径实际读 **30 个**模型键，
-分类结果是 **20 已实现 / 3 只写不读 / 7 未实现**。
+当前分类是 **21 已实现 / 3 只写不读 / 6 未实现**（`MAX_DRAWN_DOWN` 本轮由未实现变为已实现）。
 
 原因不是「实现得少」，而是**验收口径错了**：
 
@@ -96,6 +96,12 @@
 4. 另有 8 个键（`UPNL_LOSS`/`STOP_LOSS`/`MAX_LOSS`/`PIL_FACTOR`/`OPP_QTY`/`DELTA_*`/
    `MIN_TRADE_TICK`/`CROSS`）只出现在共享模型文件里，权威 pair 路径不读——第一次统计
    把它们算成缺口，数字被放大。
+
+**两次读错的地方**（写进这里提醒后来者，权威的注释不可信）：
+
+- `:229-241` 上方的注释写"如果第二条腿有对冲未成交的单子，第一条腿全部撤单"，但代码撤的是
+  腿 A 自己的 `CROSS`/`MATCH` 单——注释与代码不一致，我信了注释；
+- `MAX_DRAWN_DOWN` 看起来像止损，实际只是日志 + 监控告警，不改策略状态。
 
 防复发：键清单由脚本从权威源码生成并入库（`authority-pair-model-keys.txt`），
 `ModelParamsTest` 断言 30 个键全部有分类结论，未分类即测试失败。
