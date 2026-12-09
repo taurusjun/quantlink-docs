@@ -82,7 +82,8 @@
 
 ## 4.1 独立复核（2026-12-09）
 
-两份文档分别交给两个独立 agent 逐条核对权威源码，结论写在这里备查。
+三份文档分别交给独立 agent 逐条核对权威源码（`002`/`005`/本文），结论写在这里备查。
+本节只记「差异与我们的处置」；权威侧事实的 owner 是 `002`/`005`，不在此复述。
 
 | 文档 | 核对条数 | 正确 | 错误 | 无法验证 |
 |---|---|---|---|---|
@@ -111,12 +112,23 @@
 8. **`STAT_DURATION_SMALL` 门禁是多余的**：`SET_HIGH` 只被 `SetLinearThresholds` 与基类
    `SetThresholds` 读，PairArb 两个都不执行 → 该键在本策略上不可达。原实现"配置即拒绝启动"
    已删除（fasttrade `41f6a4d`），与权威一致。
-9. **基类 `ORSCallBack` 是活的**：`ExtraStrategy` 没覆写它，报酬分发、`ProcessTrade`、
-   `ORDERS_PER_DAY_LIMIT_*` 都在其中。我们走自己的 SDK 回调，行为等价，但 005 原先把
-   它标成 unreachable 是错的（已修）。
-10. **上期所属"带数量"一侧**：`SetCheckCancelQuantity` 的名单是 `FORTS/KRX/INE/SFE/SGX`，
-    而权威代码里没有 `SHFE` 字符串（`SFE → CHINA_SHFE`）。CTP 撤单确认是全撤，所以
-    我们的全额撤语义对 CTP 各所等价；但这条差异必须写在设计里，不能写"SHFE 不受影响"。
+9. **基类 `ORSCallBack` 是活的**（可达性事实见 005 #18）：我们走自己的 SDK 回调，
+   行为等价；005 原先标 unreachable 已改。
+10. **上期所在"撤单确认带数量"一侧**（名单事实见 005 #6）：CTP 撤单确认是全撤，我们的
+   全额撤语义对 CTP 各所等价；但设计里不能写"SHFE 不受影响"——已改 010 §13。
+
+## 4.2 本轮改动（代码/文档）
+
+| 结论 | 处置 |
+|---|---|
+| 对冲单 IOC → FAK | fasttrade `1cf88b9` |
+| 偏斜分母回滚（sendInLots 分支） | fasttrade `0244377` |
+| `USE_INVISIBLE_BOOK=1` 启动失败 | fasttrade `0244377` |
+| `STAT_DURATION_SMALL` 门禁删除 | fasttrade `41f6a4d` + 010 §4.1/§12.44 |
+| `FADE_TICKS`/`MAX_DRAWN_DOWN` 映射 | fasttrade `62c1fac`/`5bb66c4` |
+| 对冲阈值按 `SIZE`、`SIZE/MAX_SIZE` 入参 | fasttrade `30b56f4` |
+| 002 对冲价格按 `m_agg_repeat` 递增 | `32577dc` |
+| 005 状态 14 条勘误 | `a279549` |
 
 ## 5. 为什么会有这些缺口
 

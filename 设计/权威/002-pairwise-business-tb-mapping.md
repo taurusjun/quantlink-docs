@@ -365,19 +365,15 @@ OPP_QTY 1000
 
 可以保留为历史参数，但不能把它们当作当前业务规则。
 
-## 5.1 2026-12-09 补充（与 006 对照文档对应）
+## 5.1 2026-12-09 复核
 
-本轮把「配置值 ↔ 代码实际行为」逐条落到读取点，新增/修正三条：
+配置语义已在 §3 落地（新增/修正：`CROSS → FAK` 的行、`MAX_DRAWN_DOWN` 只告警、`FADE_TICKS`
+是模型键、对冲价格按 `m_agg_repeat` 递增、`HEDGE_THRES × max(SIZE,BID_SIZE,ASK_SIZE)`）。
 
-1. `CROSS` 的时长映射在 `CommonClient::SendNewOrder`：`CROSS → FAK`，其余 `DAY`。
-   所以对冲单是「立即成交否则撤销」，`:229-241` 每轮撤 `CROSS`/`MATCH` 只是兜底，
-   不代表对冲单会挂单（`MATCH` 在本 build 里没有任何发送点）。
-2. `MAX_DRAWN_DOWN`：`UpdateNetPnl` 里只 `TBLOG` + `SendMonitorStratDetail`，**不停单**。
-3. `FADE_TICKS` 是模型键，`calculate_vwap_px()` 用它算深度价；`SIZE`/`MAX_SIZE`
-   分别参与对冲阈值（`:131`）和库存偏斜分母（`:1275`）。
+本节的参数覆盖分类与差距结论不在这里复述——按 `README.md` 的归属规则：
 
-参数覆盖的完整分类（30 个键：21 已实现 / 3 惰性 / 6 未实现）、输入文件对照见
-`权威/006-tradebot-vs-authority.md`。
+- 模型键覆盖分类（30 键：21 已实现 / 3 惰性 / 6 未实现）与输入文件对照 → `006`；
+- 方法可达性（含 `SetCheckCancelQuantity`、`GetInstrumentStats`）→ `005`。
 
 ## 6. 不能从配置还原的业务问题
 
