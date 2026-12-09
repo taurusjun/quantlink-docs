@@ -1,0 +1,230 @@
+# 004 差距与刻意偏离
+
+- 状态：current
+- 日期：2026-12-09
+- **本文件随我们的代码变化**：`file:line` 只对当前工作区有效；权威事实以 `003-authority-baseline.md` 为准，方法可达性以 `002` 为准。
+- 我们（只读）：`quantlink-fasttrade/tradebot/src/main/java/com/quantlink/fasttrade/tradebot`、`quantlink-ors/src`（`execution`、`session`）；正文行号均按「相对包路径 + 行号」标注。
+- 口径：
+  1. §1 只收当前代码仍然存在的行为差；语义不同但属于有意选择的归 §2。
+  2. 「权威不做」以「没有读取点」或「读取点不在 pair 可达路径上」为据，不因为某个策略没用过就断言。
+  3. 每条差距的最坏后果写进「影响」，严重程度写进标题的风险。
+
+## 1. 差距清单（G1–G11）
+
+### G1 FAK 在 CFFEX/CZCE 被 ORS 拒单
+
+- 权威（`003` §3.6）：对冲单以 `CROSS` 发出，`CommonClient::SendNewOrder` 一律映射成 `Duration = FAK`；交易所级适配在旧 ORS 内部，tbsrc 不做前置检查。
+- 我们：腿 B 对冲（`tradebot/pairarb/PairArbStrategy.java:437`）与退出期的对冲/平仓单（`:522-523`、`:547-548`）都是 `OrderDuration.FAK`，而 ORS 对 `LIMIT + FAK` 在 `CHINA_CFFEX`/`CHINA_ZCE` 直接 `RejectOrder`（`quantlink-ors/src/execution/OrderService.cpp:163-173`），错误码 `1000101`（`quantlink-ors/src/execution/OrderService.h:29`）。
+- 影响：这两个所上第一笔 leg A 成交触发的对冲会被拒，随即按腿 B 非 flow 拒单进入退出流程；退出期的对冲单同样被拒，若 leg A 也在这两个所，平仓单一起被拒，10 次预算烧完写快照，敞口留在账户里。`Exchange.QUOTABLE` 含这两个所（`tradebot/leg/Exchange.java:31`），启动期不拦。
+- 风险：高。唯一会直接留下未对冲敞口的路径，且启动期不拦。
+
+### G2 对冲触发口径三处不同
+
+- 权威（`003` §3.6）：回报路径在 leg A 订单全成、leg B 撤单被拒（枚举值 7，与 `CANCEL_CONFIRM` 同值）、或任一腿任意成交时进入判定，再按阈值或 10ms 间隔决定；10ms 基准初值 `UINT64_MAX`，在 leg A 成交与发对冲单时重写。
+- 我们：
+  1. 腿 B 撤单被拒不触发：`CancelRejected` 只更新账本（`PairArbStrategy.java:285-287`），不调 `hedge`。
+  2. 10ms 基准初值 0、且只在发对冲单时刷新（`:424`）；leg A 成交不刷新（`:253-279`）。首笔 leg A 成交后，间隔分支立即成立。
+  3. `legAFullyTraded` 只在 leg A 成交时重写（`:267-269`），leg B 事件沿用上一次的值；leg A 曾全成后，腿 B 的成交回报可能直接走「leg A 全成」早退，绕过阈值/间隔。
+- 影响：腿 B 撤单被拒不补对冲；首笔成交后比权威更早发对冲；腿 A 曾全成后，腿 B 的成交回报可能绕过阈值。笔数与让价成本随行情路径偏离。
+- 风险：中。只影响对冲时点与笔数，不直接留下敞口。
+
+### G3 拒单计数口径不同
+
+- 权威（`003` §3.7）：两腿各自计数，清零点是本腿的成功回报；每次回报末尾把两腿相加后比较；普通新单被拒一次计 +2（`ORS_REJECT` 分支与 `NEW_ORDER_FREEZE` 分支各加一次），撤单/改单拒单各 +1；流控类错误码与 `E_RMS_UNEXPECTED_ORDERID` 在回报末尾自减 1；`> REJECT_LIMIT-100` 先告警、`> 200` 才停。
+- 我们：单一计数器跨两腿共享，任何一腿的 `Ack`/`Fill`/`Canceled` 都清零（`PairArbStrategy.java:251`、`:277`、`:282`），任何一腿的 `Rejected` 都 +1（`:289`、`:407`）；`risk/RiskPolicy.java:46-48` 只有一级 `> rejectLimit`，默认 200（`pairarb/PairArbConfig.java:72`），没有频率自减，也没有超限前的告警级别。
+- 影响：腿 A 的正常确认会把腿 B 累积的连续拒单清掉；每次新单拒单只记 1（权威记 2），混合交错时我们比权威更晚停机；流控类拒单照常累加而不自减，限流风暴照样能把计数推到 200；超限前没有提前告警，越限只有 `fasttrade.risk.verdict` 与 `fasttrade.strategy.stop` 两条事后事实。
+- 风险：中。停机时点偏移；最坏是带着敞口停机（停机动作本身见 D12）。
+
+### G4 三个键的缺省值不同
+
+- 权威（`003` §2.6）：`MAX_QUOTE_LEVEL=3`、`SUPPORTING_ORDERS=0`、`AVG_SPREAD_AWAY=20`。
+- 我们：1、1、4（`tradebot/app/ModelParams.java:147-150`）。
+- 影响：模型漏写这三个键时，报价层数、同向在途单上限与停机阈值全部不同；`AVG_SPREAD_AWAY` 差 5 倍会让我们在正常价差波动里停机。
+- 风险：中。只在模型漏写这三个键时生效。
+
+### G5 盘前量让价未接线
+
+- 权威（`003` §3.5）：`--useInvisibleBook` 打开后，按该价位的 `m_quantAhead > lotSize` 决定是否让一 tick；判据用腿 B 最优价与未偏斜的 `BEGIN_PLACE`。
+- 我们：分支存在（`tradebot/quotearb/QuotePlanner.java:129-159`），但 `QuoteContext.queue` 恒为 `Map.of()`（`PairArbStrategy.java:227`）、`useInvisibleBook` 没有写入点（`PairArbConfig.java:75` 读的参数无人生产，模型键里也没有它），`queueAt` 恒返回 null（`QuotePlanner.java:161-174`）；INI 里 `USE_INVISIBLE_BOOK=1` 直接拒绝启动（`app/ConfigRepository.java:176-183`）。
+- 影响：权威打开后在该分支命中时会改变报价价格，我们永远按该档原价挂单；打开开关的运行环境我们起不来。即使接线，判据也不同：我们用偏斜后的 `askPlace`/`bidPlace`，权威用未偏斜的 `BEGIN_PLACE`。
+- 风险：中。功能缺口；打开开关直接起不来，不会静默交易。
+
+### G6 control 8 token 视为单腿
+
+- 权威（`003` §1.1）：`TokenCount == 8` 即 `pairStrat = true`，只是没有独立的腿 B 交易所。
+- 我们：`PAIR_TOKENS=9`，`tokens.length < 9` 返回 `legBSymbol=null` 的 `ControlFile`（`app/ControlFile.java:39`、`:99-103`），随后 `ConfigRepository.java:91-94` 拒绝启动。
+- 影响：权威合法的 8 token 控制行在我们这里起不来，且报错指向「control file has no second leg」，不是 token 数。
+- 风险：中。合法输入起不来，属可用性，不产生错误交易。
+
+### G7 运营控制面只有 Stop 有生产者
+
+- 权威（`003` §1.7）：信号分四支，分别负责停策略、恢复、激进停策略与重载模型；`./config/signal.txt` 决定符号命中。
+- 我们：`strategy/ControlEvent.java` 的 `Resume`/`SetExternalOffset` 有消费者（`PairArbStrategy.java:329-337`），`ReloadThresholds` 是空实现（`:338-340`），但三者都没有生产者——`onControl` 的调用点只有进程下线（`app/TradeBotMain.java:175`）与策略失败（`app/TradeBotApp.java:332`）。
+- 影响：停一次只能重启进程；`tValue` 式外部偏移没有入口，`effective()` 恒等于 `ewma`，模型里的 `TVAR_KEY` 也会因未登记被拒绝；盘中改参数无法生效。
+- 风险：中。停机与改参只能重启，盘中失控时没有软着陆手段。
+
+### G8 模型行注释、空行截断与 fee 表解析
+
+- 权威（`003` §1.2、§1.3）：模型行按 token 数分流，`>2` 视为指标/腿定义行；空行即停止解析，之后的键被静默忽略；`fee.csv` 按位置取列、前缀匹配、最后一条命中生效，且只按 leg A 查一次、两腿共用。
+- 我们：模型行先剥 `#` 注释再解析，空行跳过继续读（`app/ModelFile.java:42-67`）；`fee.csv` 按表头列名取值、精确匹配、首个命中生效（`app/FeeFile.java:45-70`、`:66`），两条腿各查一次（`app/ConfigRepository.java:118-119`、`:159`）。
+- 影响：`MAX_SIZE 100 # note` 这类行权威会当指标/腿定义行解析，合约查不到就退出，我们能读；模型中间有空行时权威只读到空行为止，我们继续读后面的键，同一份文件可能得到不同参数；fee 的匹配顺序与费率来源不同（权威两腿用 leg A 费率），PnL 口径会分叉；无表头的权威 fee 文件我们直接解析失败。
+- 风险：中低。同一份输入两侧读到不同参数，但差异可预判、可洗文件消除。
+
+### G9 未校验两腿同名
+
+- 权威（`003` §1.5）：`m_origbaseName1 == m_origbaseName2` 时 `exit(-1)`。
+- 我们：`ConfigRepository.pairStrategy` 只校验两条腿在模型合约行里（`app/ConfigRepository.java:122-128`），`ControlFile` 的构造校验也只要求腿 B 有名字、有交易所（`app/ControlFile.java:41-57`），没有同名判断。
+- 影响：误配同名腿会启动成功，敞口与对冲都算在同一合约上，结果是自成交式的空转。
+- 风险：低。只在误配同名腿时发生。
+
+### G10 模型相对路径的解析基准不同
+
+- 权威（`003` §1.1）：模型路径原样 `open`，相对进程工作目录。
+- 我们：相对 control 文件所在目录（`app/ControlFile.java:74`、`:106-113`）。
+- 影响：同一份 control 行（`../data/model_x`）在两种基准下指向不同文件；从不同目录启动会得到不同模型。
+- 风险：低。只在相对路径加非预期工作目录时发生。
+
+### G11 盘口无效时跳过撤单
+
+- 权威（`003` §3.1、§3.3）：撤单判据在报价前置门之前执行；两腿任一 `bidPx[0]`/`askPx[0]` 为 0 时，仍按当前盘口算出的深度价跑一遍撤单（深度价被置 0 时判据退化），然后 `return` 不发新报价。
+- 我们：价格为 0 或越界时 `RiskPolicy` 返回 `PAUSE`（`risk/RiskPolicy.java:29-34`），`quoteCycle` 在 PAUSE 时直接返回（`PairArbStrategy.java:187-201`）；深度价算不出来时也在计划之前返回（`:204-210`）。两条路径都在 `QuotePlanner.cancelStale`（`quotearb/QuotePlanner.java:55-70`）之前退出，所以已有报价原样留在簿上。
+- 影响：腿 B 单侧空簿、停板或行情中断时，权威仍会按（可能退化的）撤单判据处理存量挂单，我们把它们留在簿上；行情恢复后这些旧价位的挂单可能先被成交，成交价与当时的深度价脱节。
+- 风险：低。只在盘口断档的边缘窗口影响存量挂单。
+
+## 2. 刻意偏离（D1–D15）
+
+### D1 快照写盘协议
+
+- 权威（`003` §1.5、§3.10）：`SaveMatrix2` 直接文本覆写同一路径，`DSN` 非空时再 `UPDATE` 一行；写到一半崩溃会留下半个文件。
+- 我们：tmp + fsync、回读校验、`.prev`、原子替换、meta（sha256 + 交易日 + 消费标记）（`snapshot/StateSnapshotStore.java:48-94`、`snapshot/DailyInitProvider.java:26-69`）；首次部署要先用 `--bootstrap` 生成（`app/TradeBotMain.java:222-249`）。
+- 理由：半个文件次日会被当成仓位恢复，比不恢复更糟。
+- 后果：权威的 daily_init 没有 meta，我们直接读会拒绝，迁移必须先跑 `--bootstrap`；`--resign` 是解除「当日已消费」的唯一入口。
+
+### D2 `2day != 0` 拒绝启动
+
+- 权威（`003` §1.5）：`2day` 叠加到 A 腿净仓。
+- 我们：拒绝启动（`snapshot/DailyInitFormat.java:76-84`、`snapshot/DailyInitProvider.java:59-63`）。
+- 理由：两日仓位迁移未实现，猜错方向比不启动更贵。
+- 后果：真实旧文件（`2day != 0`）会挡住启动，必须先人工归零。
+
+### D3 交易所白名单
+
+- 权威（`003` §1.4）：六个期货所同权，都按手数报单。
+- 我们：`Exchange.QUOTABLE` 只允许 SHFE/DCE/CZCE/CFFEX，INE/GFEX 启动失败（`leg/Exchange.java:31`、`:47-54`）。
+- 理由：INE 的平今/平昨与部分撤单语义未实现。
+- 后果：INE/GFEX 组合直接起不来；与 G1 无关，G1 是 ORS 侧限制。
+
+### D4 「在途单」计数口径
+
+- 权威（`003` §3.3）：提交即计数、终结才减，包含尚未确认的单。
+- 我们：报价侧只统计 `ACKED`/`PARTIALLY_FILLED`（`quotearb/QuotePlanner.java:231-233`；终态定义见 `leg/OrderState.java:14-16`）；对冲在途仍按「已提交未终结」统计（`leg/OrderBook.java:50-58`）。
+- 理由：对未确认单发撤单会被拒（RMS 100109）只增噪声。
+- 后果：ack 窗口内我们可能比权威多挂一张同向报价；对冲在途上限与权威一致。
+
+### D5 合约规格与费率来源
+
+- 权威（`003` §1.3、§1.4）：`contractfile` + `fee.csv`，两腿共用 leg A 费率。
+- 我们：product-master `instruments.csv` + `fee.csv` 列名匹配，两腿各查一次，并与 control 交叉校验（`app/InstrumentMaster.java:31-76`、`app/FeeFile.java:37-84`、`app/ConfigRepository.java:112-163`）。
+- 理由：单一数据源、字段命名稳定。
+- 后果：数据管道未产出该行时我们起不来，权威只需 `contractfile` 有行；两腿费率可能不同（G8）。
+
+### D6 模型与 control 的腿交叉校验
+
+- 权威（`003` §1.1）：不校验，腿名只来自 control。
+- 我们：两条腿的首 token 必须在模型合约行里，且与 control 符号按大写归一后逐字相等（`app/ConfigRepository.java:122-128`）。
+- 理由：防止「看的是 A 合约、交易的是 B 合约」。
+- 后果：模型只写指标行、不写合约行时拒绝启动；合约行首 token 的形态见本文 §3 第 6 项。
+
+### D7 一个进程一个策略
+
+- 权威（`003` §1.6）：`--controlList` 可装多策略，`--controlFile` 只装第一个。
+- 我们：单 control 文件、单行、单策略（`app/ControlFile.java:63-73`）。
+- 理由：工作区约定 `1 strategy = 1 runner`。
+- 后果：多策略要靠多进程，进程数与账户/ORS 的对应关系由部署保证。
+
+### D8 回撤告警频率
+
+- 权威（`003` §3.11）：每次 `UpdateNetPnl` 都判一次、都刷一条日志。
+- 我们：每段越界只报一条 `fasttrade.risk.drawdown`，恢复到阈值内后重新布防（`PairArbStrategy.java:633-657`）。
+- 理由：行情级刷屏会淹没事实流。
+- 后果：告警次数不能用于统计，只能看首次越界时间。
+
+### D9 模型文件的行级解析
+
+- 权威（`003` §1.2）：`#` 行只认少数、空行即停止解析、行尾注释会被当成指标/腿定义行。
+- 我们：剥掉 `#` 注释、跳过空行继续解析（`app/ModelFile.java:42-67`）。
+- 理由：运维习惯写行内注释。
+- 后果：我们接受的文件权威不接受；同一份文件中间有空行时两侧读到的键集不同，反向迁移要先洗文件。
+
+### D10 停止后的退出与平仓
+
+- 权威（`003` §3.8）：停止后不主动平仓，只在新成交回报上按敞口反向补腿 B，归零才收尾；腿 B 拒单后的 `Flat` 也只在一侧发单。
+- 我们：`stop()` 置 EXITING 并按 `StopPlan` 分档（`risk/StopPlan.java:17-25`）：NORMAL 撤单后用腿 B FAK 把敞口打到零，LEG2_REJECT 撤单后把 leg A 平到零，RISK/SPREAD_AWAY/END_OF_DAY 只撤单；每次按对手价 ∓ `SLOP×tick` 发全量 FAK，最多 10 次（`PairArbStrategy.java:92`、`:441-459`、`:481-554`）。
+- 理由：停机必须落在一个确定的仓位状态，否则次日从快照恢复的仓位与账户不一致。
+- 后果：退出会主动吃单，多出手续费与冲击成本；10 次内没打平就带残仓写快照；CFFEX/CZCE 上退出单同样被 ORS 拒（G1），预算烧完只能留敞口。
+
+### D11 收盘窗口与快照时点
+
+- 权威（`003` §3.8）：-3 分钟撤单后保留敞口，同一函数计数到第 11 次调用才收尾；-1 分钟只在策略仍 active 时强收；两个点都只由 A 腿行情回调推进。
+- 我们：control 的结束时间进 `CloseSchedule`（`PairArbStrategy.java:147-149`、`risk/CloseSchedule.java:29-37`）：-3 分钟撤单并置 EXITING（END_OF_DAY 不平仓），收盘点对仍在退出中的策略撤单并强制写快照（`PairArbStrategy.java:561-589`）；这两个点除行情回调外还有 1 秒 timer 入口（`app/TradeBotMain.java:161-163`）。
+- 理由：收盘后没有行情与回报，把落盘钉在墙钟上，leg A 静默时也能收尾。
+- 后果：END_OF_DAY 的快照通常在 -3 分钟撤单终结后立即写出，早于收盘；收盘点的「强制」只对仍在退出中的策略生效，我们不等敞口归零，也不等第 11 次调用。
+
+### D12 拒单上限后的动作
+
+- 权威（`003` §3.7）：只置 flag 与 deactive，不撤存量单、不平仓，之后靠新成交反向。
+- 我们：`stop(RISK)` → 撤两腿全部挂单 → 等终结 → 写快照 → `STOPPED`，不平仓（`PairArbStrategy.java:441-459`、`:481-498`、`risk/StopPlan.java:22`）。
+- 理由：停机后留在簿上的挂单没人管，撤干净才能保证恢复文件与账户一致。
+- 后果：我们停得干净但带着净敞口过夜；权威把存量单留在簿上等人工处理，退出期间还能靠新成交把敞口反向掉。
+
+### D13 已实现盈亏的时点
+
+- 权威（`003` §3.10）：`pnl` 列含两腿 `GetRealPnl()`，后者把当前周期已平掉的部分（含部分平仓）立即计入。
+- 我们：`Position.realized()` 只在腿归零时累计 `realizedAtFlat`，持仓未平时 `realizedAtFlat` 为 0、只剩当日累计手续费的负值（`leg/Position.java:63-76`、`:103-105`）；快照对两腿各传一次（`PairArbStrategy.java:603`）。
+- 理由：按「平仓周期」结算，避免把浮盈写成已实现再跨日结转。
+- 后果：快照时有腿持仓则 `pnl` 低于账户权益，差额是未平仓腿的浮盈亏与当日已摊费用；逐笔对账口径与权威不同。
+
+### D14 flow-control 窗口
+
+- 权威（`003` §3.9）：窗口用截断的 `int` 时间戳比较，要么不成立、要么长期抑制回调路径的对冲与 `Flat`；报价尾的对冲不受该门控。
+- 我们：命中 79/100052/100065/100107 即开一个固定 1 秒窗口（`risk/FlowControlCodes.java:13-26`、`risk/FlowControl.java:15-25`）：窗口内 `RiskPolicy` 返回 `PAUSE`、回调路径不对冲，过期自动恢复（`PairArbStrategy.java:300-306`、`risk/RiskPolicy.java:37-39`）。
+- 理由：限流是可预期的时间窗，不能靠溢出后的随机状态。
+- 后果：窗口固定 1 秒，与交易所真实的限流窗口无关；窗口内我们连报价一起停，报价尾的对冲也不发，而权威的报价尾仍会对冲。
+
+### D15 启动期门禁（比权威更严为主，两处更宽）
+
+- 权威（`003` §1.1、§1.2、§1.6、§2.6）：control 只读第一行、`<7` 才退出、8 token 即双腿；模型缺键按 0 继续；`StrategyConfig.cfg` 重复键后值覆盖；一个进程可挂多所；合约与费率只有 contractfile/fee.csv 两个来源。
+- 我们：下面这些条件直接拒绝启动（D1/D2/D3/D5/D6 已单列的除外）。权威对同一输入的处置多数是接受；`TVAR_KEY`/`TCACHE_KEY`/`AHEAD_PERCENT` 权威也接受（行为见 `003` §2），只有真正未登记的键（含 `USE_PERCENT`）权威同样 `exit(1)`：
+
+| 条件 | 我们的位置 |
+|---|---|
+| control 非恰好一行（忽略空行与 `#` 行）、token 数 <7 或 >9 | `app/ControlFile.java:70-73`、`:85-92` |
+| `token[3]` 非整数 | `app/ControlFile.java:131-138` |
+| control 起止时间不是 `HHMM` | `app/ControlFile.java:116-129` |
+| 模型缺六个 place/remove 键之一，或参数行无值 | `app/ModelParams.java:141-146`、`app/ModelFile.java:55-63` |
+| `ALPHA ∉ (0,1]`（含缺键） | `app/ModelParams.java:149`、`quotearb/SpreadState.java:17-21` |
+| 模型出现 `AHEAD_PERCENT`、`TVAR_KEY`、`TCACHE_KEY`、`USE_PERCENT` 或任何未登记键 | `app/ModelParams.java:114-125`、`:163-176` |
+| `PERCENT_SIZE > 0`、`AGGFLAT_BOOKSIZE`/`AGGFLAT_BOOKFRAC > 0`、`USE_AHEAD_PERCENT = 1/true` | `app/ModelParams.java:165-173` |
+| INI 重复键、`EXCHANGES` 不是恰好一个交易所或缺少对应段 | `app/IniConfig.java:83-85`、`:123-133` |
+| 缺 `ACCOUNT_ID`/`MASTER_DIR`/`FEE_FILE` | `app/ConfigRepository.java:35`、`:55-71` |
+| product-master 无该合约行、tick/乘数非正、交易所与 control 不一致、合约在 fee 无行 | `app/InstrumentMaster.java:70-75`、`app/ConfigRepository.java:146-163`、`app/FeeFile.java:78-84` |
+| `USE_INVISIBLE_BOOK = 1` | `app/ConfigRepository.java:176-183` |
+
+- 两处比权威宽：`AGGFLAT_BOOKSIZE`/`AGGFLAT_BOOKFRAC` 的值为 0 时静默接受（权威只要出现就 `exit(1)`）；`USE_AHEAD_PERCENT` 取 `1`/`true` 以外的值时接受（权威没有这个键，出现即按未登记键 `exit(1)`）。两处都没有交易行为差异。
+- 理由：配错方向比不启动更贵；模型键出现即说明有人在按旧系统的方式配置。
+- 后果：权威能跑的 control/model 有一部分在我们这里起不来，迁移前要先按上面的规则洗文件。
+
+## 3. 无法从源码验证，需实测
+
+| # | 项 | 为什么不能从静态源码定论 | 怎么验 |
+|---|---|---|---|
+| 1 | control/model/fee/daily_init 的具体内容 | 文件实体不在仓库，`003` 只覆盖读取逻辑 | 取生产样本跑 `--check`，比对模型键分类结果 |
+| 2 | `tValue` 外部价差偏移 | 权威从共享内存 `tvar` 读（`003` §2.4），生产者是外部进程；我们的 `SetExternalOffset` 无生产者（G7） | 明确该偏移的生产方与取值范围 |
+| 3 | flow-control 窗口的真实行为 | 时间戳存 `int`（`003` §3.9），`+NANOS_PER_SEC` 可能溢出；我们的 1 秒窗口与它无关（D14） | 实测旧系统是「不生效」还是「永久抑制」，据此判断 1 秒窗口是否可比 |
+| 4 | 旧 ORS 对 FAK 的交易所支持 | `CommonClient` 只写 `Duration`（`003` §3.6），交易所适配不在 tbsrc | 查旧 ORS 源码或实盘回报；我们侧限制见 G1 |
+| 5 | 撤单拒在实盘的触发场景与数量字段 | 撤单拒的 `Quantity` 与「订单是否还在簿上」取决于 ORS/CTP 适配；策略侧不据此补记（`PairArbStrategy.java` 传 `false`） | 在 190 上撤一笔刚提交、尚未确认的单，确认回报类型与数量 |
+| 6 | 生产模型文件的合约行首 token 形态 | 仓库只有样例（`app/ModelFile.java:20` 的 `ag_F_8_SFE` 形式）与权威样例模型，没有生产模型文件 | 取生产模型核对首 token 是否与 control 符号逐字一致（D6） |
+| 7 | 我们的 ORS 与旧 ORS 在 `MinVolume`/`TimeCondition` 上是否等价 | 旧 ORS 不在本文范围 | 用同一 `Duration` 组合在两个 ORS 上各发一笔，比对回报 |
+| 8 | 退出期的 10 次 FAK 预算在实盘是否够用 | 成不成取决于盘口深度与 FAK 成交率，源码只能给出上限（`PairArbStrategy.java:92`） | 制造敞口后触发 stop，统计 `fasttrade.exit.hedge` 次数与收盘时的残留仓位（D10） |
+| 9 | 快照 `pnl` 与账户权益的差额 | `pnl` 只含平仓周期的已实现，未平仓腿的浮盈亏不在列内（D13） | 收盘快照后与账户 PnL 对账，差额应与未平仓腿的浮盈亏同量级 |
+| 10 | FAK 未成交部分的回报类型 | `Canceled` 与 `Expired` 走不同分支：只有前者清零拒单计数（`PairArbStrategy.java:280-284`），后者不清零（`:310-313`），但两者都推进退出阶段 | 实盘发一笔部分成交的 FAK，确认回报落在哪个分支，再定退出期的尝试节奏 |

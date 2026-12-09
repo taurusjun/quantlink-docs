@@ -16,7 +16,7 @@ quantlink-ors:       @ d597d6d（OrderService.cpp 最后改动 8538636）
 ## 文档
 
 ```text
-被审: 设计/权威/README.md、001-pairwise-business-tb-mapping.md、002-method-coverage.md、003-tradebot-vs-authority.md
+被审: 设计/权威/README.md、001-pairwise-business-tb-mapping.md、002-method-coverage.md、003-authority-baseline.md / 004-gaps-and-deviations.md
 关联: 设计/v4/010-pairarb-strategy-java-design.md、INDEX.md、设计/v4/README.md、STATUS.md
 ```
 
@@ -145,7 +145,7 @@ S1 见 B-01。方法清单（41/57）、全部声明/定义行号、原文小计
 
 ---
 
-## 4. `003-tradebot-vs-authority.md`
+## 4. `003-authority-baseline.md / 004-gaps-and-deviations.md`
 
 S1 见 C-01 至 C-07。
 
