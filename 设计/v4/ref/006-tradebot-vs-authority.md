@@ -71,7 +71,7 @@
 | # | 差异 | 风险 |
 |---|---|---|
 | D1 | ~~模型文件里我们不认识的参数被静默忽略（fail-open）~~ **已修**（fasttrade `见提交`）：已实现的键照常映射；权威 pair 路径同样不读的键（`UPNL_LOSS`/`STOP_LOSS`/`CROSS`/`PRICE_RATIO`/`BEGIN_SIZE`/`QUOTE_MAX_QTY` 等 12 个）在启动时各报一条 `config_notice`；其余（`MAX_DRAWN_DOWN`/`USE_PERCENT`/`AGGFLAT_*`/`USE_AHEAD_PERCENT`）一旦启用就 startup 失败 | 已消除 |
-| D2 | ~~对冲期间继续报腿 A~~ **我最初读错了**：权威 `:229-241` 撤的是**未成交的对冲单**（`CROSS`/`MATCH` 类型，`:550`/`:662`/`:805`），不是腿 A 报价单（腿 A 报价是 `STANDARD`）。真实差异是**对冲单生命周期**：权威的 `CROSS` 单会挂到下一轮再撤，我们的 `IOC` 不挂（010 §6.2 / case 28 的既定决策）→ 我们的对冲成交概率更低 | 行为差异，需决定是否改回挂单 |
+| D2 | ~~对冲期间继续报腿 A~~ 我最初读错了：权威 `:229-241` 撤的是**未成交的对冲单**（`CROSS`/`MATCH`，`:550`/`:662`/`:805`），不是腿 A 报价单（那些是 `STANDARD`）。真实差异是对冲单生命周期：权威挂到下一轮再撤，我们原为 `IOC`。**已按权威改**：对冲用 `DAY`，每轮开头撤掉未成交的对冲单（跳过 `SUBMITTING`/`CANCEL_PENDING`，避免撤单被拒） | 已对齐 |
 | D3 | ~~无回撤止损~~ **我最初读错了**：权威 `:1427` 在 `UpdateNetPnl` 里只**记日志 + SendMonitorStratDetail 告警**，并不停策略。现在已实现为同语义的 `fasttrade.risk.drawdown` 事实（每次越界报一次，恢复后重新布防），模型键 `MAX_DRAWN_DOWN` 已映射 | 已对齐 |
 | D4 | ~~`FADE_TICKS` 未从模型读~~ **已修**：作为模型键映射到 `fadeTicks` | 已消除 |
 | D5 | 偏斜分母用 `max(BID_MAX_SIZE,ASK_MAX_SIZE)` 而非 `MAX_SIZE*lotSize` | 中：偏斜幅度偏差 |
@@ -106,7 +106,13 @@
 防复发：键清单由脚本从权威源码生成并入库（`authority-pair-model-keys.txt`），
 `ModelParamsTest` 断言 30 个键全部有分类结论，未分类即测试失败。
 
-## 6. 建议顺序
+## 6. 剩余
+
+- D5 偏斜分母（`MAX_SIZE*lotSize` vs `max(BID_MAX_SIZE,ASK_MAX_SIZE)`）待改；
+- 6 个未实现键维持「启用即失败」；
+- 夜盘实测待验证对冲挂单后的成交率。
+
+## 7. 建议顺序
 
 1. ~~**D1**：模型参数白名单~~ 已完成（含 `FADE_TICKS` 读取）；
 2. **D2**：对冲期间先撤腿 A（对齐 `:229-241`）；
