@@ -31,7 +31,7 @@
 | 文档 | 状态 |
 |---|---|
 | `quantlink-docs/设计/v4/` | current |
-| `quantlink-docs/设计/权威/` | current；可当依据的权威分析（002 配置语义 / 003 方法可达性 / 004 差距），入口 `README.md`；`ref/` 下为参考与归档 |
+| `quantlink-docs/设计/权威/` | current；可当依据的权威分析（001 配置语义 / 002 方法可达性 / 003 差距），入口 `README.md`；`ref/` 下为参考与归档 |
 | `quantlink-docs/设计/v1..v3/` | superseded，只读 |
 | `quantlink-ors/docs/v3/` | current L0 设计 |
 | `quantlink-fasttrade/docs/v3/` | current L1/L2/L3 |

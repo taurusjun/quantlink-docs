@@ -31,7 +31,7 @@
 ## V4 范围
 
 - `quantlink-fasttrade` 负责 Access + TradeBot。
-- 当前实现只有 `access-sdk`（`AccessClient`/`AccessConfig`/`AccessListener`）；TradeBot 代码为 0。
+- `access-sdk` 与 `tradebot` 均已实现：TradeBot 有完整策略/账本/快照链路，并在 190 上跑过 SimNow 与 SimVenue 两套 E2E。
 - TradeBot 设计定稿：`009`（策略自持账本、路由、SPI）、`010`（PairArb 领域模型）、`fasttrade/docs/v4/2026-12-02-fasttrade-pairarb-skeleton-design.md`（骨架，已按 009/010 重写）；2026-12-06 评审通过。
 - 工作区入口 `AGENTS.md` 补齐：读序、硬规则、memory 契约，以及「所有测试在 190 执行」。
 - 不恢复 `4c25b17` 删除的 Java `fasttrade-tradebot` MVP；FastTrade E2E 等 TradeBot 实现后再做。

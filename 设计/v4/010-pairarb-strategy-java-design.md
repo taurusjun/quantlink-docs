@@ -881,7 +881,7 @@ exposure =
                  0. 流控门（见下）
                  1. 早退：leg A 单在 m_totalOrderMap 且 m_status == TRADED -> 立即对冲
                     （:756-763，发生在 check 之前，不属于 check）
-                 2. check 置真：任意腿的 TRADE_CONFIRM，或 leg B 的 CANCEL_CONFIRM（:767-775）
+                 2. check 置真：任意腿的 TRADE_CONFIRM，或 leg B 的撤单拒绝（源码写的是 `CANCEL_CONFIRM`，但它是 `OrderStatus` 的 7，与 `Response_Type` 的 `CANCEL_ORDER_REJECT` 同值，`:767-775`）
                  3. check 成立后二选一：
                       |exposure| >= hedgeThresholdQty（= hedgeThresholdLots * max(size,bidSize,askSize)，默认 0） -> 对冲
                       exposure != 0 且 now - lastHedgeAt >= minInterval(10ms) -> 对冲
@@ -1036,7 +1036,7 @@ ForceFlat(scope)           -> 可选：单腿/双腿强平（等价权威信号 
        CANCEL_ORDER / TRADED / NEW_ORDER 无论退避如何都不可撤
 ```
 
-**检查位置必须在 `cancel()` 网关里**，不是只在"撤单超时重发"处：权威的 `SendCancelOrder` 是唯一入口，所有撤单路径（含 `CancelAllUnTradeOrders`、`HandleSquareoff`）都受控。只检查超时重发会让 `§7.1` 的 `CANCEL` 阶段绕过退避，照样形成风暴。
+**检查位置必须在 `cancel()` 网关里**，不是只在"撤单超时重发"处。注意权威此处的实现与我们不同：PairArb 的撤单走 `ExtraStrategy::SendCancelOrder`（`ExtraStrategy.cpp:403`），基类 `ExecutionStrategy::SendCancelOrder` 的 CROSS 早退与退避不在这条路径上；因此"权威所有撤单都受退避控制"不成立，退避是本设计新加的约束。
 
 **撤单拒绝按全成补记**（权威 `ExecutionStrategy.cpp:1880-1887`，开关 `m_fillOnCxlReject`，默认 false）
 
@@ -1150,8 +1150,8 @@ enum StopReason {
 |---|---|---|---|---|
 | `NORMAL` | `CANCEL -> HEDGE-to-zero -> SNAPSHOT` | 无 | 权威 `HandleSquareoff:1036-1049`：`Exposure()==0 && !HasUnTradedOrder()` 才直接保存；否则置 `m_wating_stop` + 撤单，之后每笔成交后按 `Exposure()` 补到 0，归零才保存（`:529-567`） |
 | `SPREAD_AWAY` | `CANCEL -> SNAPSHOT` | 无 | 权威行为：撤单、保存、停策略；不平仓 |
-| `RISK` | `CANCEL -> SNAPSHOT` | `+ FLATTEN` | 两条权威路径都置 `onFlat/onCancel`，都能经 `CheckSquareoff:2365 -> HandleSquareoff` 撤单+平仓（该函数无 `m_Active` 门）。差别只有两点：① reject>200 时 `m_Active=false`，不再报价/追平；② RMS 限额路径的平仓量被 `m_rmsQty` 截断，可能多轮才平完（§6.7） |
-| `LEG2_REJECT` | `CANCEL -> FLATTEN(leg A) -> SNAPSHOT` | 无 | 权威 `Flat()` 先撤两腿全部单、再按 `Exposure()` 平 leg A，**之后策略继续报价**（`m_Active` 仍为真）。本设计选择「单次 leg B 拒绝即停止策略」，比权威保守——标注为**设计偏离** |
+| `RISK` | `CANCEL -> SNAPSHOT` | `+ FLATTEN` | 权威只置 `m_onCancel/m_onFlat/m_Active=false`（`ExecutionStrategy.cpp:483-490`），**不撤单、不平仓**：`CheckSquareoff` 被 `PairwiseArbStrategy` 覆写的 `MDCallBack` 绕过（不可达），`HandleSquareoff` 只服务期权/其它策略。`CANCEL` 与 `+FLATTEN` 都是本设计新增的安全语义，不是权威行为 |
+| `LEG2_REJECT` | `CANCEL -> FLATTEN(leg A) -> SNAPSHOT` | 无 | 权威 `Flat()` 先撤两腿全部单，再在**敞口 >0** 时按 `bidPx[0]-SLOP*tick` 卖 leg A（`PairwiseArbStrategy.cpp:658-676`）；敞口 <0 时把负数当数量传给 `SendBidOrder2`，`ExtraStrategy.cpp:144-149` 的 `qty > 0` 不成立 → 只打日志与告警、不发单（`:677-687`）。`Flat()` 之后策略继续报价（`m_Active` 仍为真）。本设计选择「单次 leg B 拒绝即停止策略」，比权威保守——标注为**设计偏离** |
 | `END_OF_DAY` | `CANCEL -> SNAPSHOT` | `+ HEDGE` | 权威 3 分钟路径（`:982-1019`）：撤全部未成交单；无挂单且净仓≠0 时 `m_Active=false` **停报价、留敞口**，累计 10 次后强制保存并告警 `strategy pos uneven`。没有"准备对冲" |
 
 
@@ -1576,7 +1576,7 @@ PairwiseArbStrategy.cpp:1102-1133   文件与 DB 用同一个 ss.str()，因此�
 24. 4 费率（仅非 perYield）：买卖费率不同时 `fee` 与 `pnl` 与权威公式一致；开仓也计费；`perYield=true` 启动失败。
 25. 停止路径默认值：`RISK`/`END_OF_DAY` 不主动平仓/对冲；`LEG2_REJECT` 只平 leg A。
 26. 周期末对冲：**未被零价早退、且四个 place/remove 阈值未全为 -1** 的周期，结束时都会调用一次 `Hedge()`，不经过阈值、`10ms`、流控门。
-27. 回调路径：`check` 由任意腿 `TRADE_CONFIRM` 或 leg B `CANCEL_CONFIRM` 置真；leg A 全成走早退；阈值或 `10ms` 二选一。
+27. 回调路径：`check` 由任意腿 `TRADE_CONFIRM` 或 leg B 的撤单拒绝（源码 `CANCEL_CONFIRM` 同名不同枚举，见 §6.2）置真；leg A 全成走早退；阈值或 `10ms` 二选一。
 28. **IOC 不可撤**：策略不对 CROSS/IOC 单发撤单；上一周期未成交的对冲单由 IOC 自然终止，不产生撤单请求。
 29. 报价触发源：leg B tick 也触发报价周期，但不更新 `spread.ewma`；`bidPx[0]/askPx[0]` 无效的周期直接返回且不清零 `hedgeRepeat`。
 30. `STOPPED` 后成交：按权威口径（回报 `Quantity`、对手 BBO ∓ `1*SLOP`）发反向单；设计新增的账本修正、修正快照、拒绝 `FAILED` 分别断言。

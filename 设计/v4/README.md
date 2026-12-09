@@ -9,7 +9,7 @@
 - ORS 代码整理：`005-ors-code-cleanup.md`
 - 数据任务：`006-script-tasks.md`
 - TradeBot 设计依据：`007-tradebot-design-basis.md`
-- 权威代码分析：见独立目录 `设计/权威/`（入口 `README.md`），编号即阅读顺序：`001` ORS 基线、`002` 业务表映射、`003` 方法覆盖、`004` 差距清单；`005` 行为研究已归档（非依据）
+- 权威代码分析：见独立目录 `设计/权威/`（入口 `README.md`）：`001` 配置语义、`002` 方法可达性、`003` 差距清单；`ref/001` ORS 基线、`ref/002` 早期研究（归档）
 - TradeBot 策略架构：`009-tradebot-strategy-architecture.md`
 - PairArbStrategy Java 设计：`010-pairarb-strategy-java-design.md`
 - ORS 实施计划：`plans/2026-11-26-ors-implementation.md`
