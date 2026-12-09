@@ -1,4 +1,6 @@
-# 002 Pairwise 业务表与 tb_origin 映射（v4）
+# 001 Pairwise 业务表与 tb_origin 映射（v4）
+
+> 编号沿革：原 `002-pairwise-business-tb-mapping.md` → `001`（2026-12-09 目录重整）。
 
 - 状态：参考记录
 - 日期：2026-12-01
@@ -162,7 +164,7 @@ B 历史净仓：+2
 | 策略类型 | `TB_PAIR_STRAT` | control |
 | 报价腿 | A | 代码：`m_firstStrat` |
 | 保护腿 | B | 代码：`m_secondStrat` |
-| 数量比例 | 1:1 | 两个合约乘数都是 15，`fee.csv` |
+| 数量比例 | 1:1 | 由 `Exposure()` 净仓相抵得出（`PairwiseArbStrategy.cpp:641-646`）；合约乘数来自 `contractfile`（`common/Instrument.cpp:1596-1597`），**不在 fee.csv** |
 | 正常差价 | `mid(A) - mid(B)` 的慢速平均 | 代码 `currSpreadRatio` |
 | 平均差价初值 | `-24.441424` | 历史 `daily_init`，不代表当前配置 |
 | 平均差价更新 | `ALPHA = 0.0000240672` | 约 28,800 次首腿更新减半，不是固定分钟 |
@@ -372,8 +374,8 @@ OPP_QTY 1000
 
 本节的参数覆盖分类与差距结论不在这里复述——按 `README.md` 的归属规则：
 
-- 模型键覆盖分类（30 键：21 已实现 / 3 惰性 / 6 未实现）与输入文件对照 → `004`；
-- 方法可达性（含 `SetCheckCancelQuantity`、`GetInstrumentStats`）→ `003`。
+- 模型键覆盖分类（30 键：21 已实现 / 3 惰性 / 6 未实现）与输入文件对照 → `003`；
+- 方法可达性（含 `SetCheckCancelQuantity`、`GetInstrumentStats`）→ `002`。
 
 ## 6. 不能从配置还原的业务问题
 

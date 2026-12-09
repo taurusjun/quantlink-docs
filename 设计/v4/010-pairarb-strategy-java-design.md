@@ -3,7 +3,7 @@
 - 状态：定稿（2026-12-06 评审通过）；2026-12-07 独立评审发现 7 项阻断，按 `plans/2026-12-07-tradebot-revision.md` 修订中
 - 日期：2026-12-05
 - 范围：PairArb 的领域状态、两腿账本、订单状态机、停止流程、`daily_init` 交接
-- 依据：`001`、`007`、`权威/ref/005`（原 `008`，已归档）、`009`，以及 `tb_origin` 的 `PairwiseArbStrategy` / `ExecutionStrategy`
+- 依据：`001`、`007`、`权威/ref/002`（原 `008`，已归档）、`009`，以及 `tb_origin` 的 `PairwiseArbStrategy` / `ExecutionStrategy`
 - 不包含：实现代码、排期、MarketMaker、Local Agent 存储表、共享 SPI 的修订
 
 ## 1. 结论

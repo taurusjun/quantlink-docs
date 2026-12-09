@@ -220,7 +220,7 @@ error: malformed response frame dropped（onResponse）
 
 ## 13. 权威方法覆盖矩阵（2026-12-08）
 
-新增 `权威/003-method-coverage.md`（原 `005-authority-method-coverage.md`），逐方法列出 `PairwiseArbStrategy`（39）与 `ExecutionStrategy`（48）的状态：
+新增 `权威/002-method-coverage.md`（原 `005-authority-method-coverage.md`），逐方法列出 `PairwiseArbStrategy`（39）与 `ExecutionStrategy`（48）的状态：
 
 ```text
 PairArb : ported 31 / monitor 2 / dead 6
