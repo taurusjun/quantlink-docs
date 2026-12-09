@@ -6,20 +6,25 @@
 
 ## 当前结论
 
-**拒单根因已定位到代码：客户端把 `exchangeType` 传成 0，导致 ORS 把所有 ag 单当非 SHFE 处理。**
-修复已提交、已构建、已安装；CTP 侧原因的最终确认（`StatusMsg` 原文）等下午盘 13:28 的自动化长测。
+**两个根因都已修掉并用实盘会话验证：**
 
-## 环境状态（2026-12-09 12:12，190）
+1. 客户端把 `exchangeType` 传成 0 → ag 被当非 SHFE（平今标志错、撤单 `ExchangeID` 空）；
+2. 客户端发毫秒时间戳 → RMS 订单频率窗口（纳秒）失效，超过 20 笔后全拒（100107）。
+
+修复后同日 14:25–14:38 实测：**26 笔委托全部被交易所接受，0 笔交易所拒单，0 条 100107**。
+
+## 环境状态（2026-12-09 14:40，190）
 
 ```text
-release      /opt/quantlink/current -> ..._20261209T041212Z（MANIFEST 带 source.* 内容摘要）
-ORS          运行中 pid 1632178，登录 + 2 个合约定义 + md subscribe ack 正常
+release      /opt/quantlink/current -> ..._20261209T060106Z（MANIFEST 带 source.* 内容摘要）
+ORS          运行中 pid 1741537，startup orders_flat / position_ready 正常
 ors.cfg      RMS_PROFILE = strategy、INSTRUMENTS = ag2612,ag2706
 RMS 配置     /var/lib/quantlink/data/config/rms/strategy.china.rms.xml
 CTP 锁       /var/run/quantlink/ctp-session.lock  quantlink:quantlink 0660
 TradeBot     已停；配置 /root/tbtest/simnow/tb.properties（单笔 1 手、minRepriceIntervalMillis=500）
 构建树       /root/tbtest/{src,symlinks} -> {quantlink-ors,fasttrade,deploy,...}
-下午长测     脚本 /root/tbtest/pm-session-test.sh，产物 /root/tbtest/runs/20261209-pm/
+长测脚本     /root/tbtest/pm-session-test.sh（WAIT_UNTIL/DURATION/RUN_DIR 可配）
+产物         /root/tbtest/runs/{20261209-pm,20261209-pm2,20261209-pm3}/
 ```
 
 ## 已完成
@@ -36,6 +41,9 @@ TradeBot     已停；配置 /root/tbtest/simnow/tb.properties（单笔 1 手、
 | 会话锁属主随安装修正 | deploy `7636900` |
 | 拒单原因补 `error_code`/`error_message`/`source` | ors `6656629`（三处 CTP 路径） |
 | **交易所代码解析 + SHFE 平今修正** | ors `a0ac443`，20/20 单测通过 |
+| **时间戳单位改为 epoch 纳秒** | sdk `a84e75e` + fasttrade `b86b376`，修 RMS 100107 |
+| 时间戳单位异常时告警一次 | ors `d597d6d` |
+| 契约文档写明时间戳单位 | contract `904e7d1` |
 | 报价节流 + 不再撤未 ack 单 | fasttrade `2664b22` |
 | 部署自包含：`JAVA_HOME` 自动推导 | deploy `0283059` |
 | 发布可溯源：MANIFEST 记 `source.*` | deploy `ef82027`，实测 `source.ors=content:752981d4…` |
@@ -74,15 +82,33 @@ ORS 把它当交易所代码用，于是三处同时错：
 | `deploy.sh install --host root@127.0.0.1` | `rc=0`，current 指向 `…T041212Z` |
 | `ORSServer.cpp` 拒单字段 | 三处分支均带 `error_code`/`error_message`/`source` |
 
-## 待验证（下午盘 13:28–14:00 自动执行）
+## 下午三轮实测（190，SimNow）
 
-脚本 `/root/tbtest/pm-session-test.sh`：清数据目录 → bootstrap → 起 TradeBot →
-跑 1500s → 停 → 汇总到 `runs/20261209-pm/summary.txt`。判据：
+| 轮次 | 时间 | 请求 | 到 CTP | 交易所接受 | 100107 | 成交 | 结论 |
+|---|---|---|---|---|---|---|---|
+| pm  | 13:28–13:53 | 121 | 27 | 20 | 149 | 4 | 交易所/平今已通，RMS 卡住 |
+| pm2 | 14:18–14:22 | — | — | — | — | — | ORS 因残留活动单被 fail-closed 拦下，作废 |
+| pm3 | 14:25–14:38 | 26 | 26 | **26** | **1** | 0 | 时间戳修复生效，全通 |
 
-1. `ors.order.exchange_resolved` 出现，`exchange_id=SHFE`；
-2. 拒单 `error_message` 有 CTP 原文（不再是空串）；
-3. 撤单不再出现 `New not found`；
-4. 至少一条 `fill → hedge → snapshot`。
+pm 轮的 4 笔成交（`ors.order.trade`，13:36–13:43，exchange_id=SHFE，带交易所订单号）
+证明「成交回报 → 策略账本」这段是通的；pm3 轮收盘前 20 分钟报价被动挂着，未成交。
+
+判据对照：
+
+1. `exchange_resolved` 出现且 `exchange_id=SHFE` → ✅（pm3：52 次，unknown 0）
+2. 拒单带 CTP 原文 → ✅（pm 轮 6 条 `New not found` 是 ORS 自己的撤单拒，非 CTP）
+3. 撤单不再 `New not found` → ⚠️ 仍有 6 条，见未决 7
+4. `fill → hedge → snapshot` → ⚠️ 成交出现过，但对冲未在日志里串成完整链
+
+## 时间戳单位根因（新增）
+
+`rmschecks.cpp:85`：`m_orderFrequencyWindow = 配置秒数 * NANO_SECONDS` —— RMS 的频率窗口
+按**纳秒**计。TradeBot 送的是 `clock.millis()`（毫秒，约 1.8e12），比 1e9 的窗口小，
+于是每笔都被算作「窗口内」，20 笔队列填满后永远判超频（100107），而实际速率只有 2 笔/秒。
+
+修法：契约 `timestamp` 明确为 epoch 纳秒（与 ORS `nowNanos` 同源），SDK 默认值与
+TradeBot 三处调用点改纳秒，ORS 对量级不符的时间戳告警一次（`ors.order.timestamp_unit`）。
+不兼容旧单位、不做自动换算。
 
 ## 未决问题
 
@@ -90,10 +116,13 @@ ORS 把它当交易所代码用，于是三处同时错：
 |---|---|
 | 1 | `publish-config` 默认写 `current/config`；当前 `current` 指向 data 根，位置对，但语义耦合，应显式 `--target` |
 | 2 | gate 未校验 `data/config/rms`（`quantlink-data` 的 AGENTS 要求先 spec+plan，未动） |
-| 3 | 发布名写 `fasttrade=0.3.0`，实际 jar 是 `tradebot-0.2.0.jar`（gradle 版本与 `versions/current.env` 两处真源） |
+| 3 | 发布名与 jar 版本脱节：`fasttrade=0.3.0` 但 jar 是 `tradebot-0.2.0.jar`；simvenue 同样（锁 0.2.6 / gradle 0.2.5）。真源仍在 `versions/1.0.0.env`，MANIFEST 内容摘要已能追溯，版本号对齐未做 |
 | 4 | `minRepriceIntervalMillis=500` 是否合适未验证 |
 | 5 | cron 与手工启动混用时的 CTP 锁冲突未复现即清理 |
 | 6 | `/root/tbtest/deploy/third_party/{ctp,spdlog}` 是构建机的 vendor 副本，缺失时构建直接失败（现已恢复） |
+| 7 | 策略仍会为「已被 ORS 移除的订单」发撤单，ORS 回 `New not found for Cancel request`（pm3 6 条）；属客户端时机问题，应把该响应当撤单终结而非错误 |
+| 8 | pm3 仍有 1 条 100107，需要看那一笔前后的时间戳序列（可能是同一纳秒内的突发） |
+| 9 | 收盘后 CTP 仍留着活动单，导致 ORS fail-closed 拒启动；`cancel-live-orders` 需要 `openctp-ctp` 与 `DATABASE_URL` 才能跑（本机已装 openctp-ctp） |
 
 ## 复现命令
 

@@ -67,8 +67,16 @@ SimNow 委托链路排查，交接见 `handoffs/2026-12-09-simnow-order-path.md`
 49→57），045 拒单日志已补（`6656629`），fasttrade 节流/撤单时机见 `2664b22`。
 20/20 ORS 单测在 190 通过；release `…20261209T041212Z` 已安装，MANIFEST 带 `source.*` 内容摘要。
 
-**待验证**：下午盘 13:28 自动长测（`/root/tbtest/pm-session-test.sh`），判据是
-`exchange_resolved` 出现、拒单带 CTP 原文、撤单不再 `New not found`、出现 fill→hedge→snapshot。
+**已验证**（190，SimNow 日盘，release `…20261209T060106Z`）：
+
+| 轮次 | 请求 | 到 CTP | 交易所接受 | 100107 | 成交 |
+|---|---|---|---|---|---|
+| 13:28–13:53 | 121 | 27 | 20 | 149 | 4 |
+| 14:25–14:38 | 26 | 26 | 26 | 1 | 0 |
+
+两个根因：`exchangeType=0` 使 ag 被当非 SHFE（平今标志错、撤单 `ExchangeID` 空）；
+毫秒时间戳使 RMS 纳秒频率窗口失效（100107）。修复后交易所侧 0 拒单。
+未决：撤单仍会拿到 `New not found`（客户端时机）、pm3 余 1 条 100107、收盘后残留活动单会 fail-closed 拦启动。
 
 ## 下一步
 

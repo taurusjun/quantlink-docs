@@ -81,6 +81,18 @@ venue 事实，ORS 已经从 `ReqQryInstrument` 拿到；让策略再配一遍�
   请求带的还是解析出来的」。
 - 未改变：RMS 判定、账本、快照、响应过滤。
 
+## 追加：时间戳单位（同日发现，同批修复）
+
+同一轮实测里还有第二个阻塞：121 笔报价只有 27 笔到 CTP，其余被 RMS 以
+`100107 total orders per second limit breached` 拒掉，而实际速率只有 2 笔/秒。
+
+根因是单位：`rmschecks.cpp:85` 把配置的秒数乘 `NANO_SECONDS`，即频率窗口以**纳秒**计；
+TradeBot 发的是毫秒时间戳，远小于窗口，于是每笔都被算进窗口，20 笔队列填满后永远超频。
+
+修法：契约 `timestamp` = epoch 纳秒（与 ORS `nowNanos` 同源），SDK 默认值（原
+`System.nanoTime()`）与 TradeBot 三处调用点一起改；ORS 对量级不符的请求告警一次
+（`ors.order.timestamp_unit`），不做自动换算。
+
 ## 验证
 
 在 190 上（SimNow 日盘 13:30–15:00）：
