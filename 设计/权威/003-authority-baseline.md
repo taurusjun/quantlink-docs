@@ -51,8 +51,9 @@
 
 ### 1.3 fee.csv
 
-- 路径硬编码 `/home/hft/tbdata/fee.csv`（`main/TradeBotUtils.cpp:2463`），打不开 `exit(1)`（`:2465-2469`）。
-- 按列号取：0 交易所、1 合约代码、2/3 买卖手续费率、4/5 买卖按手费用（`:2482-2485`）；索引 6 及以后不读。
+- 路径硬编码 `/home/hft/tbdata/fee.csv`（`main/TradeBotUtils.cpp:2463`），打不开 `exit(1)`（`:2465-2469`）。备份文件 `/Users/wangjun/PG/RD/backup/home/hft/TradeBot_China/data/fee.csv` 共 1510 行（含表头），表头为 `exchange,instrument,fee_money_buy,fee_money_sell,fee_volume_buy,fee_volume_sell,multiplier,prevSettle`。
+- 按列号取：0 交易所（`exchange`）、1 合约代码（`instrument`，具体合约如 `ag2610`）、2/3 买卖手续费率（`fee_money_buy`/`fee_money_sell`）、4/5 买卖按手费用（`fee_volume_buy`/`fee_volume_sell`）（`:2482-2485`）；索引 6（`multiplier`）及以后不读。
+- 表头不跳过：表头行 `Tokens[1]` 为 `"instrument"`，与合约代码前缀不匹配而被 `continue` 跳过（`:2476-2488`）。
 - 匹配：对第 1 列与 A 腿 `m_instru->m_instrument` 做前缀比较 `strncmp(..., strlen(Tokens[1]))`（`:2479-2480`），循环无 `break`，**最后一条命中行生效**；全表不命中 `exit(1)`（`:2487-2494`）。
 - `Tokenizer` 用 `strtok`，连续逗号吞掉空字段，后续列整体前移（`common/Tokenizer.cpp:4-13`）。
 - 只按 A 腿查一次，结果写进 `simConfig`；两条腿的 `ExecutionStrategy` 各自从 `simConfig` 拷同一组费率（`Strategies/ExecutionStrategy.cpp:391-394`），所以 B 腿用 A 腿费率。
@@ -60,17 +61,18 @@
 
 ### 1.4 contractfile
 
-- `/home/hft/tbdata/contractfile`（`common/Instrument.cpp:1577`），空格分隔；打不开 `exit(1)`（`:1579-1583`）。
-- 先 `getline` 跳首行表头（`:1589`）；列：0 base name、1 tickSize、2 lotSize、3 交易所、5 类型（`:1595-1603`）。
+- `/home/hft/tbdata/contractfile`（`common/Instrument.cpp:1577`），空格分隔；打不开 `exit(1)`（`:1579-1583`）。备份文件 `/Users/wangjun/PG/RD/backup/home/hft/TradeBot_China/data/contractfile` 共 26382 行（含表头），表头为 `INSTRUMENT TICKSIZE LOTSIZE EXCHANGE PRICEFACTOR CONTRACTFACTOR`。
+- 先 `getline` 跳首行表头（`:1589`）；列：0 base name（`INSTRUMENT`）、1 tickSize（`TICKSIZE`）、2 lotSize（`LOTSIZE`）、3 交易所（`EXCHANGE`）、5 类型（`CONTRACTFACTOR`，值为 `FUTCOM`/`OPTCOM`）（`:1595-1603`）；索引 4（表头 `PRICEFACTOR`）实际是期权行权价间距，只有 `FillOptionStrikeSpread` 读作 `m_strikeSpread`（`:1568`），表头命名与代码语义不符。
 - 匹配：`m_exchFlag != '0'` 时 base name 全等，否则前缀相等（`:1594`）；无 `break`，多条命中时最后一条生效（`:1591-1609`）。
 - 读到后 tickSize/lotSize 仍为 -1 也 `exit(1)`（`:1678-1682`）。
-- 交易所决定 `m_sendInLots`：SFE/INE/DCE/CFFEX/ZCE/GFEX 为 true（`:1617-1618`、`:1665-1670`），SH/SZ 为 false（`:1620-1621`）。乘数 `m_priceMultiplier = (sendInLots ? lotSize : 1) * m_contractFactor / m_priceFactor`（`:428-429`）；期货六所把 `m_priceFactor` 置 1（`:1614-1615`），`m_contractFactor` 默认 1（`:62-63`）。
+- 交易所决定 `m_sendInLots`：SFE/INE/DCE/CFFEX/ZCE/GFEX 为 true（`:1617-1618`、`:1665-1670`），SH/SZ 为 false（`:1620-1621`）。乘数 `m_priceMultiplier = (sendInLots ? lotSize : 1) * m_contractFactor / m_priceFactor`（`:428-429`）；期货六所把 `m_priceFactor` 置 1（`:1614-1615`），`m_contractFactor` 默认 1（`:62-63`）。ag 样例 tickSize=1.0、lotSize=15，乘数=15。
 - 六个所在权威侧同权：没有交易所白名单，也没有「某所不支持某订单类型」的前置检查。
 - tickSize 的消费点：`SLOP × tick`（`Strategies/PairwiseArbStrategy.cpp:805`、`:824`）、`AVG_SPREAD_AWAY × tick`（`:872`）、`FADE_TICKS × tick`（`:1314`、`:1333`）。
 
 ### 1.5 daily_init
 
-- 路径 `../data/daily_init.<m_strategyID>`（`Strategies/PairwiseArbStrategy.cpp:24`）；`m_strategyID` 来自命令行 `--strategyID`（`main/main.cpp:702-706`），与 control 的 `m_id` 无关。
+- 路径 `../data/daily_init.<m_strategyID>`（`Strategies/PairwiseArbStrategy.cpp:24`）；`m_strategyID` 来自命令行 `--strategyID`（`main/main.cpp:702-706`），与 control 的 `m_id` 无关。备份目录 `/Users/wangjun/PG/RD/backup/home/hft/TradeBot_China/data/` 内有多个 `daily_init.<id>` 样例，`daily_init.92201` 表头为 `StrategyID 2day avgPx m_origbaseName1 m_origbaseName2 ytd1 ytd2`，数据行为 `92201 0 -19.020929 ag_F_4_SFE ag_F_6_SFE 17 -17`。
+- **备份文件均为旧格式**：没有 `px1`/`px2`/`max_pnl`/`pnl` 列，当前版本策略用其启动会在构造时 `exit(-1)`；生产实际使用的文件格式以运行时为准。
 - 文件缺失 → `exit(-1)`（`:26-33`）；两腿 base name 相同 → `exit(-1)`（`:34-42`）。
 - 读取 `LoadMatrix2`（`:170-199`）以数据行首 token（`atoi`）为 map 键，构造函数取 `begin()`（`:44`）：即取 StrategyID 数值最小的数据行，不与当前 `m_strategyID` 比较。
 - 必需列两组，缺任一组 `exit(-1)`：`avgPx`/`ytd1`/`2day`/`ytd2`（`:46-58`）、`px1`/`px2`/`max_pnl`/`pnl`（`:64-105`）。
@@ -93,7 +95,7 @@
 
 ### 1.7 运营信号
 
-- 分发在 `main/main.cpp:142-171`，对每个策略逐个处理。`isSymbol` = 该策略 A 腿合约的 `m_instru->m_origbaseName` 出现在 `./config/signal.txt` 的行内（`:110-137`）；文件打不开时 SIGTERM/SIGRTMIN/36 分支直接返回（`:113-120`）。
+- 分发在 `main/main.cpp:142-171`，对每个策略逐个处理。`isSymbol` = 该策略 A 腿合约的 `m_instru->m_origbaseName` 出现在 `./config/signal.txt` 的行内（`:110-137`）；文件打不开时 SIGTERM/SIGRTMIN/36 分支直接返回（`:113-120`）。备份文件 `/Users/wangjun/PG/RD/backup/home/hft/TradeBot_China/bin/config/signal.txt` 内容为 `NIFTY_O_C_0_11`、`NIFTY_O_C_0_12`（印度合约，非中国合约，说明该文件是模板/旧文件）。
 - 四个分支：
   - `SIGTSTP`，或 `SIGTERM` 且符号命中：置 `m_onExit/m_onCancel/m_onFlat = true` 并 `HandleSquareoff()`（`:142-149`）。
   - `SIGUSR1`，或 `SIGRTMIN` 且符号命中：清三个 flag、`m_Active = true` 并 `HandleSquareON()`（`:150-158`）。

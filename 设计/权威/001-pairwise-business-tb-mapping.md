@@ -80,7 +80,7 @@ MAX_ORDERS=5000
 
 ### 2.4 fee.csv / contractfile / daily_init
 
-仓库内没有这三个数据文件，运行时分别位于 `/home/hft/tbdata/fee.csv`、`/home/hft/tbdata/contractfile`、`../data/daily_init.<strategyID>`。列语义见 §3.4–§3.6；具体取值由运行时文件提供，源码不可证。
+这三个数据文件不在 tbsrc 源码树内，代码硬编码的运行时路径分别是 `/home/hft/tbdata/fee.csv`、`/home/hft/tbdata/contractfile`、`../data/daily_init.<strategyID>`。本地备份位于 `/Users/wangjun/PG/RD/backup/home/hft/TradeBot_China/data/`，可直接核对格式与样例取值；生产实际取值以运行时文件为准。列语义见 §3.4–§3.6。
 
 ## 3. 输入文件的格式与读取语义
 
@@ -128,17 +128,26 @@ MAX_ORDERS=5000
 
 ### 3.4 fee.csv
 
-- 路径 `/home/hft/tbdata/fee.csv`（`main/TradeBotUtils.cpp:2463`），逗号分隔，按列号取：
+- 路径 `/home/hft/tbdata/fee.csv`（`main/TradeBotUtils.cpp:2463`），逗号分隔。备份文件 `/Users/wangjun/PG/RD/backup/home/hft/TradeBot_China/data/fee.csv` 共 1510 行（含表头），表头与列号对应：
 
-| 列 | 含义 |
-|---|---|
-| 0 | 交易所 |
-| 1 | 合约代码 |
-| 2 | 买手续费率（× 成交金额） |
-| 3 | 卖手续费率（× 成交金额） |
-| 4 | 买按手费用 |
-| 5 | 卖按手费用 |
+```text
+exchange,instrument,fee_money_buy,fee_money_sell,fee_volume_buy,fee_volume_sell,multiplier,prevSettle
+SFE,ag2610,5.005e-05,5.005e-05,0.0,0.0,15,14874.267204728883
+SFE,ag2611,5.005e-05,5.005e-05,0.0,0.0,15,14906.869168877856
+```
 
+| 列 | 列名 | 含义 |
+|---|---|---|
+| 0 | `exchange` | 交易所 |
+| 1 | `instrument` | 合约代码（具体合约，如 `ag2610`，非 base name） |
+| 2 | `fee_money_buy` | 买手续费率（× 成交金额） |
+| 3 | `fee_money_sell` | 卖手续费率（× 成交金额） |
+| 4 | `fee_volume_buy` | 买按手费用 |
+| 5 | `fee_volume_sell` | 卖按手费用 |
+| 6 | `multiplier` | 合约乘数（代码不读） |
+| 7 | `prevSettle` | 前结算价（代码不读） |
+
+- 表头不跳过：`LoadTCost2` 逐行处理，表头行的 `Tokens[1]` 为 `"instrument"`，与合约代码前缀不匹配而被 `continue` 跳过；仅当合约代码以 `"instrument"` 开头时才会误匹配（`main/TradeBotUtils.cpp:2476-2488`）。
 - 匹配：循环逐行对第 1 列与 leg A 的 `m_instru->m_instrument` 做前缀比较 `strncmp(..., strlen(Tokens[1]))`（`main/TradeBotUtils.cpp:2479-2488`），没有 `break`，**最后一条命中行生效**；只按 leg A 查一次，两腿在 `Strategies/ExecutionStrategy.cpp:391-394` 复制同一组费率，所以腿 B 用的是 leg A 的费率。全表不命中 `exit(1)`（`:2490-2494`）。
 - `Tokenizer` 用 `strtok`，连续逗号时空字段被吞掉，后面的列整体前移（`common/Tokenizer.cpp:4-13`）。
 - 第 6 列（索引 5，卖按手费用）仍被读取；索引 6 及以后不读（`main/TradeBotUtils.cpp:2482-2485` 只取 2–5 列）。
@@ -147,16 +156,31 @@ MAX_ORDERS=5000
 
 ### 3.5 contractfile
 
-- 路径 `/home/hft/tbdata/contractfile`（`common/Instrument.cpp:1577`），空格分隔；打不开 `exit(1)`（`:1579-1583`）。
-- 列：0 base name、1 tickSize、2 lotSize、3 交易所、5 类型；索引 4 是期权行权价间距，只有 `FillOptionStrikeSpread` 读（`:1568`）。
+- 路径 `/home/hft/tbdata/contractfile`（`common/Instrument.cpp:1577`），空格分隔；打不开 `exit(1)`（`:1579-1583`）。备份文件 `/Users/wangjun/PG/RD/backup/home/hft/TradeBot_China/data/contractfile` 共 26382 行（含表头），表头与列号对应：
+
+```text
+INSTRUMENT TICKSIZE LOTSIZE EXCHANGE PRICEFACTOR CONTRACTFACTOR
+ag_F_0_SFE 1.0 15 SFE 0 FUTCOM
+ag_F_4_SFE 1.0 15 SFE 0 FUTCOM
+ag_F_6_SFE 1.0 15 SFE 0 FUTCOM
+```
+
+- 列：0 base name（`INSTRUMENT`）、1 tickSize（`TICKSIZE`）、2 lotSize（`LOTSIZE`）、3 交易所（`EXCHANGE`）、5 类型（`CONTRACTFACTOR`，值为 `FUTCOM`/`OPTCOM`）；索引 4（表头 `PRICEFACTOR`）实际是期权行权价间距，只有 `FillOptionStrikeSpread` 读作 `m_strikeSpread`（`:1568`），表头命名与代码语义不符。
 - 读取时先 `getline` 跳过首行表头（`common/Instrument.cpp:1589`）；匹配：`m_exchFlag != '0'` 时 base name 全等，否则前缀相等（`:1594`）；循环没有 `break`，多条命中时最后一条命中行生效（`:1590-1609`）。
 - 读到后仍为 `-1` 的 tickSize/lotSize 也 `exit(1)`（`common/Instrument.cpp:1678-1682`）。
-- 交易所决定 `m_sendInLots`：SFE/INE/DCE/CFFEX/ZCE/GFEX 等为 true（`common/Instrument.cpp:1617-1618`、`:1665-1670`），SH/SZ 为 false（`:1620-1621`）。乘数 `m_priceMultiplier = (m_sendInLots ? m_lotSize : 1) * m_contractFactor / m_priceFactor`（`:428-429`）；默认 `m_priceFactor = 100`、`m_contractFactor = 1`（`:62-63`），上列期货交易所把 `m_priceFactor` 置 1（`:1614-1615`），乘数因此是 `m_lotSize * m_contractFactor`（默认即 `m_lotSize`）。
+- 交易所决定 `m_sendInLots`：SFE/INE/DCE/CFFEX/ZCE/GFEX 等为 true（`common/Instrument.cpp:1617-1618`、`:1665-1670`），SH/SZ 为 false（`:1620-1621`）。乘数 `m_priceMultiplier = (m_sendInLots ? m_lotSize : 1) * m_contractFactor / m_priceFactor`（`:428-429`）；默认 `m_priceFactor = 100`、`m_contractFactor = 1`（`:62-63`），上列期货交易所把 `m_priceFactor` 置 1（`:1614-1615`），乘数因此是 `m_lotSize * m_contractFactor`（默认即 `m_lotSize`）。ag 样例 tickSize=1.0、lotSize=15，乘数=15。
 - tickSize 的消费点：`SLOP × tick`（`Strategies/PairwiseArbStrategy.cpp:805/824`）、`AVG_SPREAD_AWAY × tick`（`:872`）、`FADE_TICKS × tick`（`:1314/1333`）。
 
 ### 3.6 daily_init
 
-- 路径 `../data/daily_init.<m_strategyID>`（`Strategies/PairwiseArbStrategy.cpp:24`）。`m_strategyID` 来自命令行 `--strategyID`（`main/main.cpp:702-706`），与 control 的 `m_id` 无关。
+- 路径 `../data/daily_init.<m_strategyID>`（`Strategies/PairwiseArbStrategy.cpp:24`）。`m_strategyID` 来自命令行 `--strategyID`（`main/main.cpp:702-706`），与 control 的 `m_id` 无关。备份目录 `/Users/wangjun/PG/RD/backup/home/hft/TradeBot_China/data/` 内有多个 `daily_init.<id>` 样例，`daily_init.92201` 内容：
+
+```text
+StrategyID 2day avgPx m_origbaseName1 m_origbaseName2 ytd1 ytd2
+92201 0 -19.020929 ag_F_4_SFE ag_F_6_SFE 17 -17
+```
+
+- **备份文件均为旧格式**：表头只有 7 列，没有 `px1`/`px2`/`max_pnl`/`pnl`。当前版本策略用其启动会在构造时因缺必需列 `exit(-1)`（`:64-105`）；生产实际使用的文件格式以运行时为准。
 - 读取时取 `StrategyID` 数值最小的数据行：`LoadMatrix2` 返回 `std::map<int32_t, ...>`，键为 `atoi(Tokens[0])`（`Strategies/PairwiseArbStrategy.cpp:170-199`），构造函数取 `begin()`（`:44`）；不与当前 `m_strategyID` 比较。
 - 列（写：`SaveMatrix2`，`Strategies/PairwiseArbStrategy.cpp:1102-1119`；读：构造函数，`:45-105`）：
 
@@ -411,8 +435,10 @@ common/Instrument.cpp
   models/model.ag2506.ag2508.par.txt.92201
   config/StrategyConfig.cfg
 
-运行时文件（仓库内没有，值由运行时文件决定）
-  /home/hft/tbdata/fee.csv
-  /home/hft/tbdata/contractfile
-  ../data/daily_init.<strategyID>
+运行时文件（不在 tbsrc 源码树内；代码硬编码路径 → 本地备份路径）
+  /home/hft/tbdata/fee.csv            → /Users/wangjun/PG/RD/backup/home/hft/TradeBot_China/data/fee.csv
+  /home/hft/tbdata/contractfile       → /Users/wangjun/PG/RD/backup/home/hft/TradeBot_China/data/contractfile
+  ../data/daily_init.<strategyID>     → /Users/wangjun/PG/RD/backup/home/hft/TradeBot_China/data/daily_init.<strategyID>
+  ../data/DSTFile                     → 备份中不存在
+  ./config/signal.txt                 → /Users/wangjun/PG/RD/backup/home/hft/TradeBot_China/bin/config/signal.txt
 ```
