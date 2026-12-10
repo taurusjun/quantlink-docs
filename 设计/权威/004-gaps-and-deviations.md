@@ -97,8 +97,10 @@
 
 - 权威（`003` §1.5、§3.10）：`SaveMatrix2` 直接文本覆写同一路径，`DSN` 非空时再 `UPDATE` 一行；写到一半崩溃会留下半个文件。
 - 我们：tmp + fsync、回读校验、`.prev`、原子替换、meta（sha256 + 交易日 + 消费标记）（`snapshot/StateSnapshotStore.java:48-94`、`snapshot/DailyInitProvider.java:26-69`）；首次部署要先用 `--bootstrap` 生成（`app/TradeBotMain.java:222-249`）。
-- 理由：半个文件次日会被当成仓位恢复，比不恢复更糟。
-- 后果：权威的 daily_init 没有 meta，我们直接读会拒绝，迁移必须先跑 `--bootstrap`；`--resign` 是解除「当日已消费」的唯一入口。
+- meta 的交易日字段同样由 D1 引入，权威没有：`SaveMatrix2` 写出的十列里没有任何日期（`003` §1.5）。启动时该字段必须等于本次进程的交易日（`snapshot/DailyInitProvider.java:47`），否则 `WRONG_TRADING_DAY`。
+- 两段进程写的是不同的日子：夜盘写自己的交易日，日盘写它的次日（`pairarb/PairArbStrategy.java:658-660`）。快照是交接棒——夜盘交给同一交易日的日盘，日盘交给次日夜盘，而次日夜盘的交易日已经进了一天（`app/TradingDay.java:37-45`）。两段都写同一日期会让次日夜盘卡在启动日期校验上。
+- 理由：这两处校验挡的是同一类事故——把一份不属于本次运行的旧文件当成今日起点。权威不设日期字段，因为它一天只有一个进程、由运维保证当天那份文件；我们一天两段，需要文件自己说明归属。
+- 后果：权威的 daily_init 没有 meta，我们直接读会拒绝，迁移必须先跑 `--bootstrap`；`--resign` 是解除「当日已消费」的唯一入口。漏跑一段会断链：日盘没跑，次日夜盘读到的是前一个交易日的快照，被 `WRONG_TRADING_DAY` 拒绝，只能 `--resign` 或人工改 meta。换成按日历日匹配可以消掉断链，代价是失去「旧文件不可用」这条保护。
 
 ### D2 `2day != 0` 拒绝启动
 
