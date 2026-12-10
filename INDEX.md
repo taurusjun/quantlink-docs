@@ -13,6 +13,7 @@
 | [`handoffs/TEMPLATE.md`](handoffs/TEMPLATE.md) | session 交接模板 |
 | [`handoffs/2026-12-09-authority-docs-01-03-consistency-review.md`](handoffs/2026-12-09-authority-docs-01-03-consistency-review.md) | 权威文档 01–03 与权威代码一致性审查结论与修订清单 |
 | [`handoffs/2026-12-09-selfcontained-session-test.md`](handoffs/2026-12-09-selfcontained-session-test.md) | 会话测试随发布安装；夜盘交易日归属、ORS 启动在途单门禁、清挂单凭据三处修复与 190 复验 |
+| [`handoffs/2026-12-10-two-sessions-and-response-path.md`](handoffs/2026-12-10-two-sessions-and-response-path.md) | 一天两段的四个连锁缺陷、控制行分段、在途单覆盖开关、两端回报诊断；回报未到达与账户遗留仓两个未决 |
 
 ## 当前系统
 

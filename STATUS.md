@@ -1,6 +1,6 @@
 # 当前状态
 
-最后更新：2026-12-09
+最后更新：2026-12-10
 
 ## 当前目标
 
@@ -59,7 +59,22 @@
 | `quantlink-deploy` | data integrated | `docs/version-matrix.md` |
 | `quantlink-docs` | v4 current | `设计/v4/` |
 
-## 当前焦点（2026-12-09）
+## 当前焦点（2026-12-10）
+
+一天两段的连锁缺陷与回报链路，交接见 `handoffs/2026-12-10-two-sessions-and-response-path.md`。
+
+**一个交易日两段（夜盘 + 日盘）曾经全线不可运营**，四个缺陷连在一起：
+
+| 缺陷 | 现场 | 状态 |
+|---|---|---|
+| 交易日取日历日 | 夜盘 21:00 启动 0.3 秒后 `END_OF_DAY` | 已修（`app/TradingDay.java`） |
+| 夜盘收尾把快照写成次日 | 次早日盘以 `WRONG_TRADING_DAY` 拒掉 | 已修（按窗口形状定归属日） |
+| 停机超时不写快照 | 停机后 meta 仍是 `consumedFor=本日` | 已修（`snapshotNow()` + 60 秒） |
+| `--resign` 不清 `consumedFor` | 唯一出口失效 | 已修 |
+
+另有：一份 control 装不下两段（改为 `control.day.cfg` / `control.night.cfg` 按时钟选）、CTP 遗留单卡启动门禁（`STARTUP_LIVE_ORDER_OVERRIDE=1` 显式放行）、日志/状态目录属主被 root 抢走（重建后 `chown`）。
+
+**未决**：日盘 ORS 侧 214 笔成交、242 笔拒单，策略侧一条回报都没有（`fill`/`rejected`/`orphanFills` 全 0）；账户存在非本策略持仓（`ag2612` 空 168–185、`ag2706` 空 88），那些成交在平遗留仓。两端诊断日志（`ors.response.dropped` / `ors.response.filtered`）已随发布安装，待开盘复现。
 
 夜盘自包含会话测试与复验，交接见 `handoffs/2026-12-09-selfcontained-session-test.md`。
 
