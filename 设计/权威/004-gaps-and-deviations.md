@@ -93,14 +93,15 @@
 
 ## 2. 刻意偏离（D1–D15）
 
-### D1 快照写盘协议
+### D1 交易日与快照协议
 
-- 权威（`003` §1.5、§3.10）：`SaveMatrix2` 直接文本覆写同一路径，`DSN` 非空时再 `UPDATE` 一行；写到一半崩溃会留下半个文件。
-- 我们：tmp + fsync、回读校验、`.prev`、原子替换、meta（sha256 + 交易日 + 消费标记）（`snapshot/StateSnapshotStore.java:48-94`、`snapshot/DailyInitProvider.java:26-69`）；首次部署要先用 `--bootstrap` 生成（`app/TradeBotMain.java:222-249`）。
-- meta 的交易日字段同样由 D1 引入，权威没有：`SaveMatrix2` 写出的十列里没有任何日期（`003` §1.5）。启动时该字段必须等于本次进程的交易日（`snapshot/DailyInitProvider.java:47`），否则 `WRONG_TRADING_DAY`。
-- 两段进程写的是不同的日子：夜盘写自己的交易日，日盘写它的次日（`pairarb/PairArbStrategy.java:658-660`）。快照是交接棒——夜盘交给同一交易日的日盘，日盘交给次日夜盘，而次日夜盘的交易日已经进了一天（`app/TradingDay.java:37-45`）。两段都写同一日期会让次日夜盘卡在启动日期校验上。
-- 理由：这两处校验挡的是同一类事故——把一份不属于本次运行的旧文件当成今日起点。权威不设日期字段，因为它一天只有一个进程、由运维保证当天那份文件；我们一天两段，需要文件自己说明归属。
-- 后果：权威的 daily_init 没有 meta，我们直接读会拒绝，迁移必须先跑 `--bootstrap`；`--resign` 是解除「当日已消费」的唯一入口。漏跑一段会断链：日盘没跑，次日夜盘读到的是前一个交易日的快照，被 `WRONG_TRADING_DAY` 拒绝，只能 `--resign` 或人工改 meta。换成按日历日匹配可以消掉断链，代价是失去「旧文件不可用」这条保护。
+- 权威（`003` §1.5、§3.10）：`SaveMatrix2` 直接文本覆写同一路径，`DSN` 非空时再 `UPDATE` 一行；写到一半崩溃会留下半个文件。写出的十列是 `StrategyID 2day avgPx m_origbaseName1 m_origbaseName2 ytd1 ytd2 px1 px2 max_pnl pnl`，**没有任何日期列**。
+- 权威的日期不在策略里：`m_currDate` 由 `--startDate`、日期文件、或 live 模式下的系统时钟给出（`main/TradeBotUtils.cpp:2543-2570`），再与配置的起止时间拼成收盘窗口（`main/TradeBotUtils.cpp:2604-2610`）。跨午夜不做任何调整——夜盘的交易日必须由调用方自己传对，传成日历日就会把 02:30 算成 18 小时前，启动即收尾。
+- 我们（交易日）：control 窗口的结束不晚于开始时视为跨午夜，交易日取次日，直到该起点时刻再次到来（`app/TradingDay.java:37-45`）。我们没有人每次启动前手填日期。
+- 我们（写盘）：tmp + fsync、回读校验、`.prev`、原子替换、meta（sha256 + 交易日 + 消费标记）（`snapshot/StateSnapshotStore.java:48-94`、`snapshot/DailyInitProvider.java:26-69`）；首次部署要先用 `--bootstrap` 生成（`app/TradeBotMain.java:222-249`）。
+- 我们（归属）：夜盘把快照记在自己的交易日下，日盘记在次日（`pairarb/PairArbStrategy.java:658-660`）。启动时该日期必须等于本次进程的交易日（`snapshot/DailyInitProvider.java:47`），否则 `WRONG_TRADING_DAY`。
+- 理由：三处改动挡的是同一类事故——把一份不属于本次运行的旧文件当成今日起点，而权威的文本覆写会留下半个文件。快照在我们这里还要充当交接棒：夜盘交给同一交易日的日盘，日盘交给次日夜盘，而次日夜盘的交易日已经进了一天，所以两段必须记在不同的日子。
+- 后果：权威的 daily_init 没有 meta，我们直接读会拒绝，迁移必须先跑 `--bootstrap`；`--resign` 是解除「当日已消费」的唯一入口。漏跑一段会断链：日盘没跑，次日夜盘读到的是前一个交易日的快照，被 `WRONG_TRADING_DAY` 拒绝，只能 `--resign` 或人工改 meta。换成按日历日匹配可以消掉断链，代价是失去「旧文件不可用」这条保护。交易日靠窗口推导，窗口与部署不一致时（例如日盘用了夜盘的 control）会推出错误的日期并当场自停。
 
 ### D2 `2day != 0` 拒绝启动
 
@@ -165,12 +166,13 @@
 - 理由：停机必须落在一个确定的仓位状态，否则次日从快照恢复的仓位与账户不一致。
 - 后果：退出会主动吃单，多出手续费与冲击成本；10 次内没打平就带残仓写快照；CFFEX/CZCE 上退出单同样被 ORS 拒（G1），预算烧完只能留敞口。
 
-### D11 收盘窗口与快照时点
+### D11 收盘窗口、停机与快照时点
 
-- 权威（`003` §3.8）：-3 分钟撤单后保留敞口，同一函数计数到第 11 次调用才收尾；-1 分钟只在策略仍 active 时强收；两个点都只由 A 腿行情回调推进。
-- 我们：control 的结束时间进 `CloseSchedule`（`PairArbStrategy.java:147-149`、`risk/CloseSchedule.java:29-37`）：-3 分钟撤单并置 EXITING（END_OF_DAY 不平仓），收盘点对仍在退出中的策略撤单并强制写快照（`PairArbStrategy.java:561-589`）；这两个点除行情回调外还有 1 秒 timer 入口（`app/TradeBotMain.java:161-163`）。
-- 理由：收盘后没有行情与回报，把落盘钉在墙钟上，leg A 静默时也能收尾。
-- 后果：END_OF_DAY 的快照通常在 -3 分钟撤单终结后立即写出，早于收盘；收盘点的「强制」只对仍在退出中的策略生效，我们不等敞口归零，也不等第 11 次调用。
+- 权威（`003` §3.8）：-3 分钟撤单后保留敞口，同一函数计数到第 11 次调用才收尾；-1 分钟只在策略仍 active 时强收；两个点都只由 A 腿行情回调推进。信号退出 `HandleSquareoff`（`:1036-1049`）在敞口为 0 且无在途单时立即写文件，否则置 `m_wating_stop` 并全撤，**等敞口归零才写，没有上限**。
+- 我们（收盘）：control 的结束时间进 `CloseSchedule`（`PairArbStrategy.java:147-149`、`risk/CloseSchedule.java:29-37`）：-3 分钟撤单并置 EXITING（END_OF_DAY 不平仓），收盘点对仍在退出中的策略撤单并强制写快照（`PairArbStrategy.java:561-589`）；这两个点除行情回调外还有 1 秒 timer 入口（`app/TradeBotMain.java:161-163`）。
+- 我们（停机）：`--stop-timeout-seconds`（默认 60）内没停下来，就调 `snapshotNow("shutdown-timeout")` 强制写一份，再等 5 秒（`app/TradeBotMain.java:174-187`、`app/TradeBotApp.java:210-215`）。
+- 理由：收盘后没有行情与回报，把落盘钉在墙钟上，leg A 静默时也能收尾；停机同理，无限等待会让进程永远退不出去，而一份没写的快照会让次日读到「当日已消费」直接拒绝启动。
+- 后果：END_OF_DAY 的快照通常在 -3 分钟撤单终结后立即写出，早于收盘；收盘点的「强制」只对仍在退出中的策略生效，我们不等敞口归零，也不等第 11 次调用。停机超时写出的那份记录的是**尚未打平的仓位**，比没有快照好（次日能起），比打平后落盘差（带着敞口进次日）。
 
 ### D12 拒单上限后的动作
 
