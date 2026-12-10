@@ -25,7 +25,7 @@
 
 1. `ASK_MAX_SIZE = 0` 不是「ask 禁用」，而是「腿一不允许净开空，只能卖出已有净多」（§4）。
 2. `UPNL_LOSS / STOP_LOSS / MAX_LOSS` 在基础 `PairwiseArbStrategy` 主链上不执行（§5.2）。
-3. 模型键 `CROSS` 与对冲单的成交方式无关。`CROSS` 在代码里是订单命中类型 `OrderHitType`，`main/CommonClient.cpp:998-1001` 把它映射成 `FAK`；模型键 `CROSS` 在基础 Pairwise 链路上不参与定价：只在 `Strategies/ExecutionStrategy.cpp:1260/1391` 的 `GetBidPrice/GetAskPrice` level 0 分支被读（其它策略会读，§6），基础 Pairwise 的被动价由 `GetBidPrice_first/GetAskPrice_first` 定。
+3. 模型键 `CROSS` 与对冲单的成交方式无关。`CROSS` 在代码里是订单命中类型 `OrderHitType`，`main/CommonClient.cpp:998-1001` 把它映射成 `FAK`；模型键 `CROSS` 在基础 Pairwise 链路上参与定价：只在 `Strategies/ExecutionStrategy.cpp:1260/1391` 的 `GetBidPrice/GetAskPrice` level 0 分支被读，被动报价价在 `level=0` 时已被 `Pair.cpp:275` 排除为 0 不会进入，但主动价路径（`Hedge`/`Flat`/waiting-stop 补敞口）以 `level=0` 调用且价格可能算出 0，此时进入该分支并读取 `CROSS`/`CLOSE_CROSS`。基础 Pairwise 的被动价由 `GetBidPrice_first/GetAskPrice_first` 定。
 
 `ACCOUNT` 是 tb 侧执行标签：它被逐字写进报单的 `AccountID` 字段（`main/CommonClient.cpp:964-965`），不是 CTP 账户。CTP 账户、BrokerID/InvestorID、RMS、账户持仓都在 ORS 侧；TradeBot 不读账户持仓与资金。
 
@@ -101,19 +101,19 @@ MAX_ORDERS=5000
 | 8 | `m_secondExchange` | B 腿交易所，只存不用（全树只有赋值，`main/TradeBotUtils.cpp:1942`） |
 
 - 时间换算：`HHMM → ((HHMM/100)*3600 + (HHMM%100)*60)*1000` 毫秒（`main/TradeBotUtils.cpp:2689-2690`）。
-- 收盘阈值由 token 6 派生：`m_endTime = 收盘 − 180000` 毫秒、`m_endTimeAgg = 收盘 − 60000` 毫秒（`Strategies/ExecutionStrategy.cpp:44-47`）。即「收盘前 3 分钟 / 1 分钟」只跟 control 写的收盘时间有关，与交易所日历无关。
+- 收盘阈值由 token 6 派生：`m_endTime = 收盘 − 180000` 毫秒、`m_endTimeAgg = 收盘 − 60000` 毫秒（`Strategies/ExecutionStrategy.cpp:44-47`）。即「收盘前 3 分钟 / 1 分钟」只跟 control 写的收盘时间有关，与交易所日历无关。`useDSTShift` 打开时会按 `../data/DSTFile` 调整起止时间（`main/TradeBotUtils.cpp:2568-2596`、`:2664-2667`）。
 - 腿合约：`AddInstrument(baseName)` 按运行日解析成具体合约（`main/TradeBotUtils.cpp:2098-2106`）。具体是哪个月份合约取决于运行日期与 instrument 配置文件，源码不可证。
 
 ### 3.2 model
 
-- 解析入口：启动时 `LoadModelFile`（`main/TradeBotUtils.cpp:2065-2380`）解析全部行；`SIGUSR2` 重载时 `LoadThresholds`（`:2382-2426`）只解析 token 数 ≤2 的非 `#` 行（`:2403-2420`），并跳过所有 `#` 行（`:2406-2409`）——所以 `#DEP_STD_DEV`/`#LOOKAHEAD`/`#TRGT_STD_DEV`/`#STD` 只在启动时生效，不随重载更新。
+- 解析入口：启动时 `LoadModelFile`（`main/TradeBotUtils.cpp:2065-2380`）解析全部行；`SIGUSR2` 重载时 `LoadThresholds`（`:2382-2426`）只解析 token 数 ≤2 的非 `#` 行（`:2403-2420`），并跳过所有 `#` 行（`:2406-2409`）——所以 `#DEP_STD_DEV`/`#LOOKAHEAD`/`#TRGT_STD_DEV`/`#STD` 只在启动时生效，不随重载更新。重载不是完整模型替换：删除的键保留旧值；`TVAR_KEY`/`TCACHE_KEY` 不重建通道；多策略下每个策略分支各调一次全量 `LoadThresholds`（`main/main.cpp:169-171`）。
 - 按 token 数分流（启动入口）：`#` 行只认 `#DEP_STD_DEV` / `#LOOKAHEAD` / `#TRGT_STD_DEV`（`main/TradeBotUtils.cpp:2160-2162`）与 `#STD` 映射（`:2171-2174`），其它 `#` 行跳过；非 `#` 行中，token 数 ≤ 2 的是 `key value` 阈值（`:2289-2295`），token 数 > 2 的是指标/腿定义行（如 `ag_F_6_SFE FUTCOM Dependant 0 MID_PX`，`:2187-2287`）。重载入口不重建指标。
 - 未知键直接终止进程：`AddThreshold` 的 else 分支打印 `Unknown Threshold Type` 后 `exit(1)`（`main/TradeBotUtils.cpp:3255-3260`）。所以 model 文件非 `#` 行里写错/写多的键会让进程起不来，不存在「忽略未知键」的宽松行为。两个例外：空行会停止解析——`Tokenizer` 返回 `TokenCount <= 0` 即 `break`（`:2181-2185`、`:2411-2415`），空行之后的键被静默忽略；`SIGUSR2` 重载同样走 `AddThreshold`（`:2419`），遇到未知键会杀掉运行中的进程。
 - 值解析：整数键用 `atoi`、浮点键用 `atof`，同一键的类型由解析代码决定，不能按业务直觉假设；各键属于哪一类见 §4 的「代码实际行为」列。
 - **键序敏感**，因为两个键带副作用：
   - `SIZE` 会同时写 `BEGIN_SIZE`，并在 `BID_SIZE`/`ASK_SIZE` 仍为 0 时把它们设为 `SIZE`（`main/TradeBotUtils.cpp:2767-2774`）。
-  - `MAX_SIZE` 会算 `SMS_RATIO = MAX_SIZE/SIZE`，并在 `BID_MAX_SIZE`/`ASK_MAX_SIZE` 仍为 0 时把它们设为 `MAX_SIZE`（`main/TradeBotUtils.cpp:2779-2787`）。
-  - 因此 `ASK_MAX_SIZE 0` 只有在它出现在 `MAX_SIZE` **之后**才保持 0；写在前面会被 `MAX_SIZE` 覆盖，完全省略则继承 `MAX_SIZE`。
+  - `MAX_SIZE` 会算 `SMS_RATIO = int(MAX_SIZE / (SIZE ? SIZE : 1))`，并在 `BID_MAX_SIZE`/`ASK_MAX_SIZE` 仍为 0 时把它们设为 `MAX_SIZE`（`main/TradeBotUtils.cpp:2779-2787`）。
+  - 因此 `ASK_MAX_SIZE 0` 只有在它出现在 `MAX_SIZE` **之后**才保持 0；写在前面会被 `MAX_SIZE` 覆盖。完全省略时若当前值为 0 则继承 `MAX_SIZE`，但 SIGUSR2 重载可能保留旧值（`LoadThresholds` 只覆盖出现的键，不重置未出现的键）。
 - `MAX_QUOTE_LEVEL` 解析后抬高 leg A 的盘口档位：`MAX_QUOTE_LEVEL > simConfig.m_instru->m_level` 时把 `simConfig.m_instru->m_level` 设为该值（启动 `main/TradeBotUtils.cpp:2293-2294`、重载 `:2423-2424`），只作用 A 腿；`m_level` 默认 3（`common/Instrument.cpp:57`），指标行也可能先把它抬高（`main/TradeBotUtils.cpp:2224-2226`）。
 - 两腿共用同一个 `ThresholdSet`（`Strategies/ExecutionStrategy.cpp:41`，两个 `ExtraStrategy` 用同一份 `simConfig`），model 参数对两腿同值；只是价格/数量用途不同。
 
@@ -141,8 +141,8 @@ MAX_ORDERS=5000
 
 - 匹配：循环逐行对第 1 列与 leg A 的 `m_instru->m_instrument` 做前缀比较 `strncmp(..., strlen(Tokens[1]))`（`main/TradeBotUtils.cpp:2479-2488`），没有 `break`，**最后一条命中行生效**；只按 leg A 查一次，两腿在 `Strategies/ExecutionStrategy.cpp:391-394` 复制同一组费率，所以腿 B 用的是 leg A 的费率。全表不命中 `exit(1)`（`:2490-2494`）。
 - `Tokenizer` 用 `strtok`，连续逗号时空字段被吞掉，后面的列整体前移（`common/Tokenizer.cpp:4-13`）。
-- 第 6 列及以后不读（`main/TradeBotUtils.cpp:2482-2485` 只取 2–5 列）。
-- 消费点：成交与行情走无参 `ExecutionStrategy::CalculatePNL()`（`Strategies/ExecutionStrategy.cpp:2126-2152`；调用点 `:2095`、腿上 `Strategies/ExtraStrategy.cpp:506`），算每腿 `m_unrealisedPNL / m_netPNL`，Pair 在 `UpdateNetPnl` 合计两腿（`Strategies/PairwiseArbStrategy.cpp:1422-1450`）。双参 `CalculatePNL(buy, sell)`（`Strategies/ExecutionStrategy.cpp:1218-1226`）只出现在 `GetBidPrice/GetAskPrice` 的 level 0 分支（`:1262/1282/1299/1393/1413/1430`），在基础 Pairwise 上不可达；`ExtraStrategy::GetRealPnl`（`Strategies/ExtraStrategy.cpp:627-636`）只用于 `SaveMatrix2` 的 `pnl` 列（`Strategies/PairwiseArbStrategy.cpp:1118`）。因此费率只影响 PnL 数值与基于 PnL 的告警，不影响报价、对冲与下单价格。
+- 第 6 列（索引 5，卖按手费用）仍被读取；索引 6 及以后不读（`main/TradeBotUtils.cpp:2482-2485` 只取 2–5 列）。
+- 消费点：成交与行情走无参 `ExecutionStrategy::CalculatePNL()`（`Strategies/ExecutionStrategy.cpp:2126-2152`；调用点 `:2095`、腿上 `Strategies/ExtraStrategy.cpp:506`），算每腿 `m_unrealisedPNL / m_netPNL`，Pair 在 `UpdateNetPnl` 合计两腿（`Strategies/PairwiseArbStrategy.cpp:1422-1450`）。双参 `CalculatePNL(buy, sell)`（`Strategies/ExecutionStrategy.cpp:1218-1226`）出现在 `GetBidPrice/GetAskPrice` 的 level 0 分支（`:1262/1282/1299/1393/1413/1430`），PairArb 的被动报价价在 `level=0` 时已被 `Pair.cpp:275` 排除为 0 不会进入，但主动价路径（`Hedge`/`Flat`/waiting-stop 补敞口）以 `level=0` 调用且价格可能算出 0，此时进入该分支并调用双参版本；`ExtraStrategy::GetRealPnl`（`Strategies/ExtraStrategy.cpp:627-636`）只用于 `SaveMatrix2` 的 `pnl` 列（`Strategies/PairwiseArbStrategy.cpp:1118`）。因此费率只影响 PnL 数值与基于 PnL 的告警，不影响报价、对冲与下单价格。
 - 合约乘数不在 fee.csv，见 §3.5。
 
 ### 3.5 contractfile
@@ -173,7 +173,7 @@ MAX_ORDERS=5000
 
 - 净仓映射：A 腿 `m_netpos = m_netpos_pass = ytd1 + 2day`，`m_netpos_pass_ytd = ytd1`（`:52-54`）；B 腿 `m_netpos = m_netpos_agg = ytd2`（`:55-56`）。
 - `2day` 语义：代码里唯一作用是「叠加到 A 腿净仓」。保存时该列恒写 `0`（`:1108`），软件自己写出的恢复文件里 2day 永远为 0；非 0 只能由外部写入。
-- 保存时机：只在 `HandleSquareoffNow`（`:1066`）——写文件 + `UPDATE tbhft_strategy SET posdetail = ...`（`:1133`）。盘中异常退出不会更新恢复文件。
+- 保存时机：只在 `HandleSquareoffNow`（`:1066`）——写文件 + `UPDATE tbhft_strategy SET posdetail = ...`（`:1133`）。盘中异常退出不会更新恢复文件。文件打不开时整个写入块被跳过，无退出无告警；`DSN` 为空时不执行 SQL（`:1065`、`:1126-1143`）。
 - 文件缺失、两腿 base name 相同、缺必需列，均 `exit(-1)`（`:25-33`、`:34-42`、`:58-62`、`:101-105`）。其中 `px1/px2/max_pnl/pnl` 是必需列，不是可选列。
 
 ## 4. 业务表：每个参数由谁读、怎么用
@@ -191,39 +191,39 @@ MAX_ORDERS=5000
 | `MAX_SIZE` | 单边仓位缺省上限 | `SMS_RATIO = MAX_SIZE/SIZE`，并给 `BID_MAX_SIZE`/`ASK_MAX_SIZE` 兜底（`main/TradeBotUtils.cpp:2779-2787`）；按手数报单时 `m_tholdMaxPos` 取 `max(BID_MAX_SIZE,ASK_MAX_SIZE)` 而非 `MAX_SIZE`（`Strategies/PairwiseArbStrategy.cpp:1266-1278`） | model |
 | `BID_SIZE` | 买单笔量 | `bid_qty = BID_SIZE`，再被 `BID_MAX_SIZE - netpos - buyOpenQty` 截断（`Strategies/PairwiseArbStrategy.cpp:388-390`） | model |
 | `ASK_SIZE` | 卖单笔量 | `ask_qty = ASK_SIZE`，再被 `ASK_MAX_SIZE + netpos - sellOpenQty` 截断（`Strategies/PairwiseArbStrategy.cpp:331-333`） | model |
-| `BID_MAX_SIZE` | 净多上限 | 买分支门 `netpos < BID_MAX_SIZE`（`Strategies/PairwiseArbStrategy.cpp:355`）、发单上限（`:357/389`）；同时是 place/remove 插值分母 `max(BID_MAX_SIZE,ASK_MAX_SIZE)`（`:1269`） | model |
+| `BID_MAX_SIZE` | 净多上限 | 买分支门 `netpos < BID_MAX_SIZE`（`Strategies/PairwiseArbStrategy.cpp:355`）、发单上限（`:357/389`）；同时是 place/remove 插值分母 `max(BID_MAX_SIZE,ASK_MAX_SIZE)`（`:1269`），但需两腿都 `sendInLots`，否则分母为 `MAX_SIZE * lotSize`（`:1266-1277`） | model |
 | `ASK_MAX_SIZE` | 净空上限；`0` = 不允许净开空 | 卖分支门 `-netpos < ASK_MAX_SIZE`（`Strategies/PairwiseArbStrategy.cpp:295`）。为 0 时：净空 `-netpos>0` 不成立、空仓 `0<0` 不成立，只有净多才允许卖，且卖量 `ASK_MAX_SIZE + netpos - sellOpenQty = netpos - sellOpenQty`，只减多不新开空（`:331-333`） | model |
 | `MAX_QUOTE_LEVEL` | 报价档位数 | 档位循环上界（`Strategies/PairwiseArbStrategy.cpp:280`）；`MAX_QUOTE_LEVEL > m_level` 时抬高 A 腿的 `simConfig.m_instru->m_level`（`main/TradeBotUtils.cpp:2293-2294`、`:2423-2424`；默认 3，`common/Instrument.cpp:57`） | model |
-| `SUPPORTING_ORDERS` | 同向在途单上限 | 判据是 `openOrders > SUPPORTING_ORDERS` 才停发，并转为「目标价更优且该价位无单则撤最远一单」（`Strategies/PairwiseArbStrategy.cpp:299-328`、`:357-384`）；因此同向最多同时挂 `SUPPORTING_ORDERS + 1` 张 | model |
+| `SUPPORTING_ORDERS` | 同向在途单上限 | 判据是 `openOrders > SUPPORTING_ORDERS` 才停发，并转为「目标价更优且该价位无单则撤最远一单」（`Strategies/PairwiseArbStrategy.cpp:299-328`、`:357-384`）；该分支只撤单不重发，新单发送在另一分支（`:329-335`、`:386-395`）。因此 A 腿被动报价同向最多同时挂 `SUPPORTING_ORDERS + 1` 张；B 腿对冲单另有硬编码在途上限 2（`:802`、`:820`） | model |
 | `BEGIN_PLACE` | 空仓时的入场阈值 | 净仓为 0 时 bid/ask place 均取它（`Strategies/PairwiseArbStrategy.cpp:1283-1289`）；卖门 `ShortSpreadRatio > avg + place`（`:289`）、买门 `LongSpreadRatio < avg - place`（`:350`） | model |
 | `LONG_PLACE` | 净多端买侧阈值端点 | 净多时 `bidPlace = BEGIN_PLACE + (LONG_PLACE-BEGIN_PLACE)*netpos/maxPos`（`Strategies/PairwiseArbStrategy.cpp:1292`）；净空时同一插值用于 `askPlace`（`:1301`） | model |
 | `SHORT_PLACE` | 净空端卖侧阈值端点 | 净多时 `askPlace = BEGIN_PLACE - (BEGIN_PLACE-SHORT_PLACE)*netpos/maxPos`（`Strategies/PairwiseArbStrategy.cpp:1294`）；净空时用于 `bidPlace`（`:1299`） | model |
 | `BEGIN_REMOVE` | 空仓时的撤单阈值 | 净仓为 0 时 bid/ask remove 均取它（`Strategies/PairwiseArbStrategy.cpp:1286-1288`）；命中只撤单（`:258/269`） | model |
 | `LONG_REMOVE` / `SHORT_REMOVE` | 撤单阈值端点 | 与 place 同构的线性插值（`Strategies/PairwiseArbStrategy.cpp:1293/1295/1300/1302`）；命中只撤单，不平仓 | model |
-| `ALPHA` | 平均价差 EMA 系数 | 只在 A 腿行情上更新：`avgSpreadRatio_ori = (1-ALPHA)*avg + ALPHA*curr`，`avgSpreadRatio = avgSpreadRatio_ori + tValue`（`Strategies/PairwiseArbStrategy.cpp:885-889`）。每收到一条 A 腿行情更新一次，与墙钟无关；半衰期 = ln2/ALPHA 次 A 腿更新（仓库 model 的 0.0000240672 约 2.9 万次） | model |
+| `ALPHA` | 平均价差 EMA 系数 | 只在 A 腿行情上更新：`avgSpreadRatio_ori = (1-ALPHA)*avg + ALPHA*curr`，`avgSpreadRatio = avgSpreadRatio_ori + tValue`（`Strategies/PairwiseArbStrategy.cpp:885-889`）。不是每条 A 腿行情都更新：脏数据过滤（`:842-849`）与 `AVG_SPREAD_AWAY` 分支（`:872-883`）会提前返回。半衰期精确为 `ln(0.5)/ln(1-ALPHA)` 次 A 腿更新，`ln2/ALPHA` 仅小系数近似（仓库 model 的 0.0000240672 约 2.9 万次） | model |
 | `TVAR_KEY` | 运行时价差偏移开关 | >0 时初始化 `tvar` 并从共享内存读 `tValue`（`Strategies/ExecutionStrategy.cpp:101-107`；`Strategies/PairwiseArbStrategy.cpp:851-860`）；不配置时 `tValue` 恒 0（`Strategies/include/PairwiseArbStrategy.h:76`） | model |
 | `AVG_SPREAD_AWAY` | 价差偏离失效阈值 | `abs(currSpread - avgSpread) > tickSize * AVG_SPREAD_AWAY` → `HandleSquareoffNow()`：撤全部挂单、置 deactive、写 daily_init（`Strategies/PairwiseArbStrategy.cpp:872-883`、`:1051-1068`） | model |
 | `FIX_SIZE` | 深度价累计量 | `calculate_vwap_px` 从最优档累加，累计量首次 ≥ `FIX_SIZE` 的档位价作为 `vwap_bid`/`vwap_ask`（`Strategies/PairwiseArbStrategy.cpp:1311-1347`）；未配置时 1（`main/include/TradeBotUtils.h:518`） | model |
 | `FADE_TICKS` | 深度不足时的退档数 | 该侧有档但累计量始终不足 `FIX_SIZE` 时，取最末有效档 ∓ `FADE_TICKS × tick` 作深度价（`Strategies/PairwiseArbStrategy.cpp:1314/1333`）；该侧盘口为空（`m_validBids/m_validAsks == 0`）时深度价直接置 0（`:1325-1328/1344-1347`）。未配置时 1.0（`main/include/TradeBotUtils.h:534`） | model |
 | `SLOP` | 追价斜率（tick） | 对冲价 = 腿二对手价 ∓ `(++m_agg_repeat) × SLOP × tick`（`Strategies/PairwiseArbStrategy.cpp:805/824`）；`m_agg_repeat` 在报价循环走完时归零（`:407`）、信号恢复置 1（`:1024`）。平仓（`:661/676`）、waiting_stop 对冲（`:550/557`）、deactive 反向单（`:460/467`）都固定 1×SLOP。敞口 <0 时 `Flat` 把负数当数量传给 `SendBidOrder2`（`:677`），`ExtraStrategy` 判 `qty > 0` 不成立而不发单，只打日志和告警（`:678-682`、`Strategies/ExtraStrategy.cpp:144-149`） | model |
-| `HEDGE_THRES` | 敞口对冲阈值 | `m_hedge_thres_qty = HEDGE_THRES × max(SIZE,BID_SIZE,ASK_SIZE)`（`Strategies/PairwiseArbStrategy.cpp:130-131`），构造时算一次；`HEDGE_THRES` 是 double（`main/include/TradeBotUtils.h:497`）。只门控回报路径：`abs(Exposure()) >= 该值` 即对冲（`:780`）。整数敞口、`HEDGE_THRES=0.5, SIZE=3` 时阈值 1.5：敞口 ≥2 的回报立即对冲，敞口 1 要等距上次成交/对冲 ≥10ms 的回报（`:786`）或下一轮报价走完后的 `Hedge()`（`:406-408`） | model |
+| `HEDGE_THRES` | 敞口对冲阈值 | `m_hedge_thres_qty = HEDGE_THRES × max(SIZE,BID_SIZE,ASK_SIZE)`（`Strategies/PairwiseArbStrategy.cpp:130-131`），构造时算一次；`HEDGE_THRES` 是 double（`main/include/TradeBotUtils.h:497`）。只门控回报路径：`abs(Exposure()) >= m_hedge_thres_qty - 1e-9` 即对冲（`:780`）。整数敞口、`HEDGE_THRES=0.5, SIZE=3` 时阈值 1.5：敞口 ≥2 的回报立即对冲，敞口 1 要等距上次成交/对冲 ≥10ms 的回报（`:786`）或下一轮报价走完后的 `Hedge()`（`:406-408`） | model |
 | `MAX_DRAWN_DOWN` | 回撤告警阈值 | `maxPNL - netPNL ≥ 阈值` → 只写日志 + 监控告警（`Strategies/PairwiseArbStrategy.cpp:1427-1437`）；不改状态、不撤单、不平仓。未配置为 -1（`main/include/TradeBotUtils.h:521`），条件不成立 | model |
 | `PRICE_RATIO` | 腿二价格换算 | 只出现在腿二成交日志的 spread 计算（`Strategies/PairwiseArbStrategy.cpp:434/439`），不参与下单、对冲数量与 PnL | model |
 | `QUOTE_MAX_QTY` | 反手报价量取持仓量 | 只在 `ExecutionStrategy::SendBidOrder/SendAskOrder` 里读（`Strategies/ExecutionStrategy.cpp:1334/1464`）；Pairwise 走 `ExtraStrategy::SendBidOrder2/SendAskOrder2`，不读（§6） | model |
 | `USE_PERCENT` / `PERCENT_SIZE` | 按盘口均量百分比报单 | 出现 `PERCENT_SIZE` 即置 `USE_PERCENT = true`（`main/TradeBotUtils.cpp:2833-2837`）；只在 `SendBidOrder/SendAskOrder`（`Strategies/ExtraStrategy.cpp:44-51/97-104`、`Strategies/ExecutionStrategy.cpp:1317-1323`）里算量，Pairwise 的 2 号变体不读 | model |
 | `UPNL_LOSS` / `STOP_LOSS` / `MAX_LOSS` | 亏损/止损限额 | 只在 `ExecutionStrategy::CheckSquareoff` 比较（`Strategies/ExecutionStrategy.cpp:2188/2306`），而该函数在 Pairwise 主链不被调用（§5.2） | model |
-| 对冲触发 | — | 两条路径。①报价路径：腿一四个 place/remove 阈值均非 -1 且两腿 `bidPx[0]/askPx[0]` 非 0 时，报价循环走完执行 `m_agg_repeat = 0; Hedge();`（`Strategies/PairwiseArbStrategy.cpp:248-276`、`:406-408`）；`Hedge` 只看 `Exposure()` 的符号（`>0` 卖腿二、`<0` 买腿二）与腿二同向在途 `< 2`（`:797-838`），不看阈值、10ms 和流控。②回报路径：在 `m_Active && !m_wating_stop` 内由 `ShouldHedge` 门控（`:631-638`），腿一全成直接触发（`:759-767`）；腿二撤单拒绝（代码写 `CANCEL_CONFIRM`，该枚举值与 `ResponseType::CANCEL_ORDER_REJECT` 同为 7）或任一腿成交后，`abs(Exposure()) >= m_hedge_thres_qty`（`:780`）或 `abs(Exposure()) != 0 && now - m_lastTradeTime >= 10ms`（`:786`）才触发；流控时间门 `now < m_last_flow_control_time + NANOS_PER_SEC`（`:749-753`，时间戳在 `:626-629`）把纳秒截断进 `int`，加法可能溢出为负，因此它不构成稳定的 1 秒窗口：要么不生效，要么长期抑制回调路径的对冲（详见 `002` #15/#18） | 代码 |
+| 对冲触发 | — | 两条路径。①报价路径：腿一四个 place/remove 阈值均非 -1 且两腿 `bidPx[0]/askPx[0]` 非 0 时，报价循环走完执行 `m_agg_repeat = 0; Hedge();`（`Strategies/PairwiseArbStrategy.cpp:248-276`、`:406-408`）；`Hedge` 只看 `Exposure()` 的符号（`>0` 卖腿二、`<0` 买腿二）与腿二同向在途 `< 2`（`:797-838`），不看阈值、10ms 和流控。②回报路径：在 `m_Active && !m_wating_stop` 内由 `ShouldHedge` 门控（`:631-638`），腿一全成直接触发（`:759-767`）；腿二撤单拒绝（代码写 `CANCEL_CONFIRM`，该枚举值与 `ResponseType::CANCEL_ORDER_REJECT` 同为 7）或任一腿成交后，`abs(Exposure()) >= m_hedge_thres_qty - 1e-9`（`:780`）或 `abs(Exposure()) != 0 && now - m_lastTradeTime >= 10ms`（`:786`）才触发；流控时间门 `now < m_last_flow_control_time + NANOS_PER_SEC`（`:749-753`，时间戳在 `:626-629`）把纳秒截断进 `int`，加法可能溢出为负，因此它不构成稳定的 1 秒窗口：要么不生效，要么长期抑制回调路径的对冲（详见 `002` #15/#18） | 代码 |
 | 对冲成交方式 | — | 对冲单以 `CROSS` 类型发出，`CommonClient::SendNewOrder` 把 `CROSS` 映射为 `FAK`、其余 `DAY`（`main/CommonClient.cpp:998-1001`）；所以对冲单是「立即成交否则撤销」，不挂单 | 代码 |
 | 对冲在途上限 | — | 硬编码 2：腿二 `sellOpenOrders < 2`（`Strategies/PairwiseArbStrategy.cpp:802`）、`buyOpenOrders < 2`（`:820`） | 代码 |
-| 数量比例 | 1:1 | `Exposure() = A.netpos + B.netpos - B.sellOpenQty + B.buyOpenQty`（`Strategies/PairwiseArbStrategy.cpp:641-646`），对冲量直接取 `Exposure()`（`:805/824`），两腿净仓始终相抵；`PRICE_RATIO`、`LEG1_MULTI`、`LEG2_MULTI` 不参与数量 | 代码 |
+| 数量比例 | 1:1 | `Exposure() = A.netpos + B.netpos - B.sellOpenQty + B.buyOpenQty`（`Strategies/PairwiseArbStrategy.cpp:641-646`），对冲量直接取 `Exposure()`（`:805/824`），按 1:1 数量计算并对冲敞口；`PRICE_RATIO`、`LEG1_MULTI`、`LEG2_MULTI` 不参与数量 | 代码 |
 | 正常差价 | `mid(A) − mid(B)` | `currSpreadRatio`（`Strategies/PairwiseArbStrategy.cpp:868`）；`expectedRatio` 同值，仅用于日志 | 代码 |
 | 平均差价初值 | — | `daily_init` 的 `avgPx` → `avgSpreadRatio_ori` 与 `avgSpreadRatio`（`Strategies/PairwiseArbStrategy.cpp:47-48`） | daily_init |
 | 撤单 | — | 每轮 `SendOrder` 先无条件撤两腿所有 `CROSS/MATCH` 未成交单（`Strategies/PairwiseArbStrategy.cpp:228-243`，含腿二对冲单）；价差越过 remove 阈值即撤（`:258/269`）；place 条件成立且净仓已到该侧上限时撤该侧全部（`:340-346/397-403`） | 代码 |
 | 拒单上限 | 200 | 见 §5.3 | 代码 |
 | 手续费 | — | `fee.csv` → PnL（§3.4），不影响下单 | fee.csv |
 | 合约乘数 | — | `contractfile` 索引 2 → `m_lotSize` → `m_priceMultiplier`（`common/Instrument.cpp:1597`、`:428-429`） | contractfile |
-| 隔夜 | — | 没有强制平仓：收盘前 3 分钟撤单，净仓为 0 时 `HandleSquareoffNow()`（停策略、存恢复文件）；净仓不为 0 时只停策略、不平仓，第 11 次检查才 `HandleSquareoffNow()`（`Strategies/PairwiseArbStrategy.cpp:982-1019`）。收盘前 1 分钟检查只在策略仍 active 时执行（`:963-980`），同样只撤单/停策略/存文件，不下平仓单。持仓留给次日从 daily_init 读回 | 代码 |
-| 审计 | — | 状态变化只出现在 `TBLOG`、监控共享内存（`SendMonitor*`）、daily_init 文件与 DB 行；没有结构化事件流 | 代码 |
+| 隔夜 | — | 没有强制平仓：收盘前 3 分钟撤单，净仓为 0 时 `HandleSquareoffNow()`（停策略、存恢复文件）；净仓不为 0 时只停策略、不平仓，第 11 次检查才 `HandleSquareoffNow()`（`Strategies/PairwiseArbStrategy.cpp:982-1019`）。收盘前 1 分钟检查只在策略仍 active 时执行（`:963-980`），同样只撤单/停策略/存文件，不下平仓单。持仓留给次日从 daily_init 读回。`HasPendingOrder` 只认 `NEW_ORDER` 状态（`:931-947`）；收盘计数器是函数内 `static uint8_t`，全实例共享且会回绕（`:1009-1015`） | 代码 |
+| 审计 | — | 状态变化只出现在 `TBLOG`、监控共享内存（`SendMonitor*`）、daily_init 文件与 DB 行；`TCACHE_KEY>0` 时另有 TCache 共享内存仓位写入（`Strategies/PairwiseArbStrategy.cpp:1243-1258`）；没有结构化事件流 | 代码 |
 
 ## 5. 风控与生命周期
 
@@ -306,7 +306,7 @@ daily_init 只在 `HandleSquareoffNow` 时更新（§3.6）。次日起动时读
 
 | 键 | 解析点 | 为什么没有消费者 |
 |---|---|---|
-| `CROSS`、`CLOSE_CROSS`、`MAX_CROSS`、`MAX_SHORT_CROSS`、`MAX_LONG_CROSS` | `main/TradeBotUtils.cpp:2888/2894/2926/2955/2957` | 在基础 Pairwise 链路上不参与定价：`m_thold->CROSS`/`CLOSE_CROSS` 只在 `Strategies/ExecutionStrategy.cpp:1260/1391` 的 `GetBidPrice/GetAskPrice` `level == 0` 分支读；Pairwise 的被动价走 `GetBidPrice_first/GetAskPrice_first`（`Strategies/PairwiseArbStrategy.cpp:1160-1198`）。`SendBidOrder2/SendAskOrder2` 在传入价为 0 时会调基类 `GetBidPrice/GetAskPrice`（`Strategies/ExtraStrategy.cpp:151-152/182-183`），Pairwise 因此在缺档时确实会进入这两个函数；但 `CROSS/CLOSE_CROSS` 的读取在 `level == 0` 分支内，而 Pairwise 的 0 价来自无报价的档位（level > 0；档 0 的 0 价被 `Strategies/PairwiseArbStrategy.cpp:275` 排除），这条分支不生效。FAK/Hit/Bonds/MMF/Twap 等其它策略会读这些键 |
+| `CROSS`、`CLOSE_CROSS`、`MAX_CROSS`、`MAX_SHORT_CROSS`、`MAX_LONG_CROSS` | `main/TradeBotUtils.cpp:2888/2894/2926/2955/2957` | 在基础 Pairwise 链路上参与定价：`m_thold->CROSS`/`CLOSE_CROSS` 只在 `Strategies/ExecutionStrategy.cpp:1260/1391` 的 `GetBidPrice/GetAskPrice` `level == 0` 分支读；Pairwise 的被动价走 `GetBidPrice_first/GetAskPrice_first`（`Strategies/PairwiseArbStrategy.cpp:1160-1198`）。`SendBidOrder2/SendAskOrder2` 在传入价为 0 时会调基类 `GetBidPrice/GetAskPrice`（`Strategies/ExtraStrategy.cpp:151-152/182-183`），Pairwise 的被动报价价在 `level=0` 时已被 `Pair.cpp:275` 排除为 0 不会进入，但主动价路径（`Hedge`/`Flat`/waiting-stop 补敞口）以 `level=0` 调用且价格可能算出 0，此时进入该分支并读取 `CROSS`/`CLOSE_CROSS`。FAK/Hit/Bonds/MMF/Twap 等其它策略也会读这些键 |
 | `LEG1_MULTI`、`LEG2_MULTI` | `main/TradeBotUtils.cpp:3129/3131` | 只在 MN 变体读（`Strategies/PairwiseArbStrategyMN.cpp:153/553/665`、`Strategies/PairwiseArbCSOStrategyMN.cpp:165/508/729`），基础 Pairwise 不读 |
 | `HEDGE_RATIO` | `main/TradeBotUtils.cpp:3133` | 全树只有解析，无读取点 |
 | `HEDGE_SIZE_RATIO` | `main/TradeBotUtils.cpp:3139` | 只在 ETF 变体 `Strategies/PairwiseArbETFStrategy.cpp:120` 等读；基础 Pairwise 用 `Exposure()` |

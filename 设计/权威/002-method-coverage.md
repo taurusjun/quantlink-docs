@@ -4,7 +4,7 @@
 - 日期：2026-12-09
 - 基准：`/Volumes/DevDisk/git/quantlink-legacy/company/tb_origin/tbsrc`
 - CTP 行情产出（公司 ORS）：`/Volumes/DevDisk/fin/fromCompany/gitrepo/ors/China`
-- 用途：本文件是「方法是否存在、在 PairArb 路径上是否可达」的唯一 owner。回答的是「这段代码到底会不会执行」；行为语义与配置值域见 `001`，我们与权威的差距见 `003`。
+- 用途：本文件是「方法是否存在、在 PairArb 路径上是否可达」的唯一 owner。回答的是「这段代码到底会不会执行」；行为语义与配置值域见 `001`，我们与权威的差距见 `004`。
 
 ## 0. 口径
 
@@ -66,15 +66,15 @@ main.cpp:169-178      SIGUSR2 → 重载阈值
 
 | # | 方法 | 声明 | 定义 | 状态 | 依据（调用点 / 门禁） |
 |---|---|---|---|---|---|
-| 1 | `PairwiseArbStrategy`（构造） | `Pair.h:19` | `Pair.cpp:9` | `ported`（§9.2、§9.5） | `main.cpp:861` 构造。构造期即 `LoadMatrix2(daily_init.<id>)`（`:24`）；缺文件/缺列/两腿同名 `exit(-1)`（`:32`、`:41`、`:61`、`:104`）；只取首行（`:44`）；`m_hedge_thres_qty = HEDGE_THRES * max(SIZE,BID_SIZE,ASK_SIZE)`（`:130-131`）；`:134-141` 上报 STATUS/POS/DETAIL 并写 tcache |
+| 1 | `PairwiseArbStrategy`（构造） | `Pair.h:19` | `Pair.cpp:9` | `ported`（§9.2、§9.5） | `main.cpp:861` 构造。构造期即 `LoadMatrix2(daily_init.<id>)`（`:24`）；缺文件/缺列/两腿同名 `exit(-1)`（`:32`、`:41`、`:61`、`:104`）；取 `std::map` 的 `begin()` 即数值最小 StrategyID 的数据行（`:44`）；`m_hedge_thres_qty = HEDGE_THRES * max(SIZE,BID_SIZE,ASK_SIZE)`（`:130-131`）；`:134-141` 上报 STATUS/POS/DETAIL 并写 tcache |
 | 2 | `LoadMatrix<T>` | `Pair.h:21` | `Pair.cpp:145` | `dead` | 模板，全仓无调用点；构造用 `LoadMatrix2`、保存用 `SaveMatrix2` |
 | 3 | `LoadMatrix2` | `Pair.h:22` | `Pair.cpp:170` | `ported`（§9.2） | `Pair.cpp:24`。列名取自表头、`TokenCount` 取自数据行（`:184`、`:190-196`），数据行 token 多于表头时 `mx_header[i]` 越界；不做 strategyID 匹配（调用侧只取 `begin()->second`，`:44`） |
 | 4 | `SendOrder` | `Pair.h:26` | `Pair.cpp:204` | `ported`（§6.1、§6.2） | `Exec.cpp:480`（`SetTargetValue` 内虚调用）。`m_wating_stop` 时只做 `Exposure()==0 → HandleSquareoffNow`（`:207-214`）；`SetThresholds`（`:226`）、撤 CROSS/MATCH（`:228-243`）、`calculate_vwap_px`（`:245`）、报价循环（`:280-405`）、尾部 `Hedge()`（`:408`） |
 | 5 | `HandlePassOrder` | `Pair.h:28` | `Pair.cpp:412` | `dead` | 函数体整段注释（`:414-424`）；唯一调用点 `:585` 已注释 |
 | 6 | `HandleAggOrder` | `Pair.h:29` | `Pair.cpp:427` | `monitor` | `Pair.cpp:608`，且在 leg 的 `ORSCallBack`（`:609`）之前，读的是成交前 `m_openQty`。只做 `buyAggOrder--` / `sellAggOrder--`（`:431`）；这两个计数在 PairArb 内无自增点（只在 `PairwiseArbETFStrategy.cpp:313/511` 等自增）、无读点。`TRADE_CONFIRM` 分支只写日志 + `SendMonitorStratDetail`（`:432-443`） |
-| 7 | `SendNewOrderOnDeactiveTrade` | `Pair.h:44` | `Pair.cpp:448` | `ported`（§7.1） | `:482`、`:488`。只处理 `TRADE_CONFIRM`（`:450`）；反向 `CROSS`，价 `askPx[0] + SLOP*tick` / `bidPx[0] - SLOP*tick`（`:458-471`） |
+| 7 | `SendNewOrderOnDeactiveTrade` | `Pair.h:44` | `Pair.cpp:448` | `ported`（§7.1） | `:482`、`:488`。只处理 `TRADE_CONFIRM`（`:450`）；反向 `CROSS`，价 `askPx[0] + SLOP*tick` / `bidPx[0] - SLOP*tick`（`:458-471`）；直接调 `m_client->SendNewOrder`（`:471`），不经 `ExtraStrategy::SendNewOrder`，不建 `OrderStats`、不写 `m_ordMap` |
 | 8 | `ORSCallBackDeactive` | `Pair.h:62` | `Pair.cpp:476` | `ported`（§7.1） | `:517`（`!m_Active`）。按 `m_ordMap1`/`m_ordMap2` 归属分派（`:480-490`）：`SendNewOrderOnDeactiveTrade` 只在 `TRADE_CONFIRM` 上发反向 `CROSS`（`:450`、`:458-471`），`SendCancelOrderOnDeactiveConfirm` 只在 `NEW_ORDER_CONFIRM` 上撤单（`:500`、`:506`），其余回报只打日志（`:491-494`） |
-| 9 | `SendCancelOrderOnDeactiveConfirm` | `Pair.h:46` | `Pair.cpp:498` | `ported`（§7.1） | `:483`、`:489`。只处理 `NEW_ORDER_CONFIRM`（`:500`）；撤单走 `m_client->SendCancelOrder`（`:506`） |
+| 9 | `SendCancelOrderOnDeactiveConfirm` | `Pair.h:46` | `Pair.cpp:498` | `ported`（§7.1） | `:483`、`:489`。只处理 `NEW_ORDER_CONFIRM`（`:500`）；撤单走 `m_client->SendCancelOrder`（`:506`），不经 `ExtraStrategy::SendCancelOrder`，无腿版状态门 |
 | 10 | `ORSCallBack` | `Pair.h:31` | `Pair.cpp:512` | `ported`（§7） | `main.cpp:286`（arb 分支直接分发到本覆写）。`!m_Active` 早退到 `ORSCallBackDeactive`（`:515-519`）；否则先执行 `ORSCallBackNomal`（`:521`），`m_wating_stop` 时再叠加 `ORSCallBackOnWaingStop`（`:523-526`） |
 | 11 | `ORSCallBackOnWaingStop` | `Pair.h:58` | `Pair.cpp:529` | `ported`（§7.1） | `:523-526`。`m_lastTradeTime = GetTradeTime()`（`:547`）；敞口 >0 补卖、<0 补买、=0 退（`:548-563`） |
 | 12 | `ORSCallBackNomal` | `Pair.h:60` | `Pair.cpp:569` | `ported`（§6.2） | `:521`。leg A 分支调 `m_firstStrat->ORSCallBack`（`:588`）、leg B 分支调 `HandleAggOrder` + `m_secondStrat->ORSCallBack`（`:608-609`）；`m_rejectCount` 归并（`:616`）；`UpdateNetPnl`（`:622`）；`ShouldHedge/Hedge`、`ShouldFlat/Flat`（`:634-637`） |
@@ -139,10 +139,10 @@ main.cpp:169-178      SIGUSR2 → 重载阈值
 | 19 | `ORSCallBack` | `Exec.h:38` | `Exec.cpp:964` | `ported`（§5.3、§5.4、§7） | 腿未覆写（`Extra.h:11` 是注释），`Pair.cpp:588`/`:609` 虚调用解析到本函数；`main.cpp:286` 的 arb 分支也直接分发到 PairArb 的覆写。整段回报分发：`:994`、`:1031`、`:1037`、`:1043`、`:1072-1103`、`:1104`、`:1116`、`:1122`；`ORDERS_PER_DAY_LIMIT_WARNING` 置三 flag + 告警（`:1130-1137`）；`ORDERS_PER_DAY_LIMIT_REJECT` → `exit(1)`（`:1138-1143`） |
 | 20 | `SendAlert` | `Exec.h:76` | `Exec.cpp:1164` | `monitor` | 告警 + DETAIL/STATUS 上报；PairArb 路径上的调用点：`:443`、`:488`、`:1081`、`:1136`、`:1141` |
 | 21 | `RemoveOrder` | `Exec.h:72` | `Exec.cpp:1178` | `implicit` | `:1831`（新单拒绝）、`:1968`（撤单确认且 `openQty<=0`）、`:2111`（全成）。覆盖者：§5.3 订单终态与移除策略 |
-| 22 | `CalculatePNL(buy, sell)` | `Exec.h:54` | `Exec.cpp:1218` | `dead` | 调用点全在 `GetBidPrice`/`GetAskPrice` 的 `level == 0` 分支（`:1262`、`:1282`、`:1299`、`:1393`、`:1413`、`:1430`）；档 0 的报价被 `Pair.cpp:275` 保证非 0，而 `Pair.cpp:550/557/662/677/805/824` 算出的价只有在价格只剩几个 tick 时才可能恰好为 0（CTP 期货不会），故该分支不命中。成交与费用公式走 `ProcessTrade:1985` + `CalculatePNL():2126` |
-| 23 | `GetBidPrice` | `Exec.h:44` | `Exec.cpp:1228` | `gap` | 只在 `price == 0` 时由 `Extra.cpp:151-152` 调。PairArb 的价来源为 `bidPx[0] - k*SLOP*tick`（`Pair.cpp:550/557/662/677/805/824`）与 `GetBidPrice_first` 赋的 `bidPx[level]`（`Pair.cpp:1162`）；只有请求档位无报价（快照缺档被填 0，`Instr.cpp:2154-2163`）才会出现 0（另一种是 `bidPx[0] - k*SLOP*tick` 恰好为 0，需要价格只剩几个 tick），此时重取档价仍为 0（`:1234`），回到 `Extra.cpp:154-158` 直接 return，不发单；唯一能真正发出报价的是 `m_bUseInvisibleBook=true`（默认 false，`main.cpp:525-531`）下的 `bidPx[0] - level*tick`（`:1245-1249`） |
+| 22 | `CalculatePNL(buy, sell)` | `Exec.h:54` | `Exec.cpp:1218` | `gap` | 调用点全在 `GetBidPrice`/`GetAskPrice` 的 `level == 0` 分支（`:1262`、`:1282`、`:1299`、`:1393`、`:1413`、`:1430`）。PairArb 的被动报价价在 `level=0` 时已被 `Pair.cpp:275` 排除为 0，不会因此进入；但主动价路径（`Hedge`/`Flat`/waiting-stop 补敞口，`Pair.cpp:550/557/662/677/805/824`）以 `level=0` 调用，价格由 `bidPx[0] - k*SLOP*tick` 或 `askPx[0] + k*SLOP*tick` 算出，可能为 0，此时进入 `level==0` 分支并读取 `CROSS`/`CLOSE_CROSS` 后调用本函数。成交与费用公式走 `ProcessTrade:1985` + `CalculatePNL():2126` |
+| 23 | `GetBidPrice` | `Exec.h:44` | `Exec.cpp:1228` | `gap` | 只在 `price == 0` 时由 `Extra.cpp:151-152` 调。PairArb 的价来源为 `bidPx[0] - k*SLOP*tick`（`Pair.cpp:550/557/662/677/805/824`）与 `GetBidPrice_first` 赋的 `bidPx[level]`（`Pair.cpp:1162`）；只有请求档位无报价（快照缺档被填 0，`Instr.cpp:2154-2163`）或主动价恰好算出 0 时才会出现 0。进入后先重取 `price = bidPx[level]`（`:1234`）：若该档有报价则非 0，继续走 `level==0` 的 CROSS/IMPROVE 分支；若该档确实无报价（`bidPx[level]=0`）则仍为 0，回到 `Extra.cpp:154-158` 直接 return，不发单。`m_bUseInvisibleBook=true`（默认 false，`main.cpp:525-531`）时额外覆盖为 `bidPx[0] - level*tick`（`:1245-1249`） |
 | 24 | `SendBidOrder`（6 参） | `Exec.h:46` | `Exec.cpp:1314` | `unreachable` | PairArb 只调 `ExtraStrategy::SendBidOrder2`（`Pair.cpp:392`、`:557`、`:677`、`:824`）；基类 6 参版本与 `ExtraStrategy::SendBidOrder`（8 参、带 `Instrument*`，`Extra.cpp:34`）只有其它策略调用 |
-| 25 | `GetAskPrice` | `Exec.h:45` | `Exec.cpp:1360` | `gap` | 同 #23：只在 `price == 0` 时由 `Extra.cpp:182-183` 调；此时重取 `askPx[level]` 仍为 0（`:1366`），回到 `Extra.cpp:185-189` 直接 return；只有 `m_bUseInvisibleBook=true` 才变成 `askPx[0] + level*tick`（`:1377-1381`）后发单 |
+| 25 | `GetAskPrice` | `Exec.h:45` | `Exec.cpp:1360` | `gap` | 同 #23：只在 `price == 0` 时由 `Extra.cpp:182-183` 调。进入后先重取 `price = askPx[level]`（`:1366`）：若该档有报价则非 0，继续走 `level==0` 的 CROSS/IMPROVE 分支；若该档确实无报价则仍为 0，回到 `Extra.cpp:185-189` 直接 return，不发单。`m_bUseInvisibleBook=true` 时额外覆盖为 `askPx[0] + level*tick`（`:1377-1381`） |
 | 26 | `SendAskOrder`（6 参） | `Exec.h:47` | `Exec.cpp:1445` | `unreachable` | 同 #24；PairArb 只走 `ExtraStrategy::SendAskOrder2`（`Pair.cpp:335`、`:550`、`:662`、`:805`） |
 | 27 | `fillFixedFields` | `Exec.h:36` | `Exec.cpp:1490` | `dead` | 无有效调用点：构造期那行（`:80`）与 `Extra.cpp:204`、`:285`、`:405` 都已注释。请求字段由 `CommonClient::SendNewOrder` 按参数重填 |
 | 28 | `SendNewOrder` | `Exec.h:51` | `Exec.cpp:1525` | `unreachable` | 非虚；PairArb 与两条腿调的是 `ExtraStrategy::SendNewOrder`（`Extra.cpp:202`，由 `:162`/`:193` 进入，`m_client->SendNewOrder` 在 `:232`）。基类版本只被基类 `SendBidOrder:1354`、`SendAskOrder:1484`、`HandleSquareoff:2445/2452`、`HandleTimeLimitSquareoff` 调用，这些在本路径上都不可达 |
@@ -158,7 +158,7 @@ main.cpp:169-178      SIGUSR2 → 重载阈值
 | 38 | `ProcessCancelReject` | `Exec.h:71` | `Exec.cpp:1861` | `ported`（§6.6） | `:1095`（RMS reject 且状态为 `CANCEL_ORDER`）、`:1126`（`CANCEL_ORDER_REJECT`）。写 `m_lastCancelReqRejectSet/m_lastCancelRejectTime/m_lastCancelRejectOrderID`（`:1876-1878`）；`response->Quantity == 0 && m_fillOnCxlReject` 时按成交入账（`:1880-1886`，`m_fillOnCxlReject` 默认 false，`TBU.h:668`；`main.cpp:490-496` 的 `fillReject 1` 打开） |
 | 39 | `ProcessModifyConfirm` | `Exec.h:68` | `Exec.cpp:1894` | `out-of-scope` | `:1033` 只在 `MODIFY_ORDER_CONFIRM` 时进入，PairArb 无改单行为 |
 | 40 | `ProcessCancelConfirm` | `Exec.h:67` | `Exec.cpp:1918` | `ported`（§5.3） | `:1038`。数量二择：`m_checkCancelQuantity ? response.Quantity : order.openQty`（`:1921-1929`，见 #7）；`openQty<=0` 才 `RemoveOrder`（`:1966-1969`，部分撤则保留）。`m_adjustBookWithAggCxl && ordType == CROSS` 时改写 `bidPx[0]/askPx[0]` 与量（`:1934-1955`）；`:1971-1981` 只重算价格/指标并调 `SetTargetValue`（腿的 `SendOrder` 为空体，见 #52）。该开关对 `SFE`/`INE`/`SH`/`SZ` 置 true（`Instr.cpp:1649-1650`） |
-| 41 | `ProcessTrade` | `Exec.h:66` | `Exec.cpp:1985` | `ported`（§5.4、§5.5） | `:1051`（每条腿的成交回报）。按方向累加量/额/均价（`:2000-2041`）；按 `m_ordType` 分流 `m_netpos_agg`/`m_netpos_pass`（`:2043-2059`）；净仓归零时结算已实现 PnL 与总费用并清空当期量（`:2069-2093`）；`CalculatePNL()`（`:2095`）；`openQty==0` → `TRADED` + `RemoveOrder`（`:2103-2112`） |
+| 41 | `ProcessTrade` | `Exec.h:66` | `Exec.cpp:1985` | `ported`（§5.4、§5.5） | `:1051`（每条腿的成交回报）。按方向累加量/额/均价（`:2000-2041`）；按 `iter->second->m_ordType` 分流 `m_netpos_agg`/`m_netpos_pass`（`:2043-2059`）；净仓归零时结算已实现 PnL 与总费用并清空当期量（`:2069-2093`）；`CalculatePNL()`（`:2095`）；`openQty==0` → `TRADED` + `RemoveOrder`（`:2103-2112`） |
 | 42 | `CalculatePNL()` | `Exec.h:53` | `Exec.cpp:2126` | `ported`（§5.5） | `:2095`（每笔成交）、`Extra.cpp:506`（每条腿，价格变化时）。算未实现、gross、net、峰值、回撤（`:2128-2151`） |
 | 43 | `CalcStopSignalValue` | `Exec.h:85` | `Exec.cpp:2153` | `out-of-scope` | 只有 `MMFPassiveStrategy.cpp:742` 调用 |
 | 44 | `GetTradeTime` | `Exec.h:57` | `Exec.cpp:2169` | `implicit` | `Pair.cpp:547`（waiting-stop 的补敞口间隔）。Live 取 `getcurtime()`、其余取 `m_localTS`（`:2171-2175`）；覆盖者：事件时间戳（009 §6、§9） |
@@ -176,9 +176,9 @@ main.cpp:169-178      SIGUSR2 → 重载阈值
 | 56 | `CancelIOCHedgeOrders` | `Exec.h:88` | — | `dead` | 只有声明，全仓无定义、无调用 |
 | 57 | `eraseFromOrderMap` | `Exec.h:315` | — | `dead` | 只有声明，全仓无定义、无调用 |
 
-**小计**：57 个 —— `ported` 9、`implicit` 5、`monitor` 7、`dead` 14、`unreachable` 11、`out-of-scope` 8、`gap` 3。
+**小计**：57 个 —— `ported` 9、`implicit` 5、`monitor` 7、`dead` 13、`unreachable` 11、`out-of-scope` 8、`gap` 4。
 
-两份表合计 98 个方法：`ported` 38、`implicit` 5、`monitor` 10、`dead` 21、`unreachable` 11、`out-of-scope` 8、`gap` 5。
+两份表合计 98 个方法：`ported` 38、`implicit` 5、`monitor` 10、`dead` 20、`unreachable` 11、`out-of-scope` 8、`gap` 6。
 
 ## 3. 附录 A：PairArb 实际进入的 `ExtraStrategy` 方法
 
@@ -201,7 +201,7 @@ main.cpp:169-178      SIGUSR2 → 重载阈值
 ### 4.1 `dead`
 
 - `PairwiseArbStrategy`：`LoadMatrix` / `SaveMatrix`（旧矩阵格式）、`HandlePassOrder`（空体）、`CalcPendingNetposAgg`（返回值被丢弃）、`GetBidPrice_second` / `GetAskPrice_second`（无调用点）、`SendHedgeOrder`（无定义）。
-- `ExecutionStrategy`：`DumpOurBook` / `DumpIndicators` / `DumpMktBook` / `DumpStratBook`（无有效调用点）、`fillFixedFields`（调用点全被注释，字段由 `CommonClient::SendNewOrder` 按参数填写）、`SendSweepOrder`（空体）、`OnTradeUpdate`（空体）、`SetQuantAhead`（CTP 帧无增删改）、`CalculatePNL(buy,sell)`（只在 `level==0` 的价格改善分支），以及 5 个只有声明的 `RemoveOpenDelta` / `SendInLots` / `CancelPassiveHedgeOrders` / `CancelIOCHedgeOrders` / `eraseFromOrderMap`。
+- `ExecutionStrategy`：`DumpOurBook` / `DumpIndicators` / `DumpMktBook` / `DumpStratBook`（无有效调用点）、`fillFixedFields`（调用点全被注释，字段由 `CommonClient::SendNewOrder` 按参数填写）、`SendSweepOrder`（空体）、`OnTradeUpdate`（空体）、`SetQuantAhead`（CTP 帧无增删改），以及 5 个只有声明的 `RemoveOpenDelta` / `SendInLots` / `CancelPassiveHedgeOrders` / `CancelIOCHedgeOrders` / `eraseFromOrderMap`。
 
 ### 4.2 `unreachable`
 
@@ -220,5 +220,5 @@ main.cpp:169-178      SIGUSR2 → 重载阈值
 ### 4.4 默认关（`gap`）
 
 - `GetBidPrice_first` / `GetAskPrice_first`：`m_bUseInvisibleBook`，默认 false（`TBU.h:658`，`main.cpp:525-531` 的 `useInvisibleBook=1` 打开）。关闭时二者只把档价原样赋回，等价于没有调用。
-- 基类 `GetBidPrice` / `GetAskPrice`：只在传入价为 0 时进入；缺档时重取仍为 0、不发单。只有同一开关打开后才会变成 `bidPx[0] - level*tick` / `askPx[0] + level*tick` 的报价。
+- 基类 `GetBidPrice` / `GetAskPrice`：只在传入价为 0 时进入；进入后先重取档价，若该档有报价则非 0 并继续走 `level==0` 的 CROSS/IMPROVE 分支，若该档确实无报价则仍为 0、不发单。`m_bUseInvisibleBook=true` 时额外覆盖为 `bidPx[0] - level*tick` / `askPx[0] + level*tick`。
 - `ProcessSelfTrade`：`m_bSelfTrade`，默认 false（`TBU.h:654`，`main.cpp:483-490` 的 `selfTrade 1` 打开）。
