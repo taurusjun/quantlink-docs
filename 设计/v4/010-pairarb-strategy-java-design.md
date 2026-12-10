@@ -1270,7 +1270,7 @@ record StrategyHealth(
         boolean auditBehind) {}
 ```
 
-`lastEventAt`、`lastError`、两个计数由策略在处理事件时维护；`auditBehind` 由 `StateSnapshotStore.auditAsync` 的结果驱动（§9.6）；`health()` 不返回无法填充的字段。
+`lastEventAt`、`lastError`、两个计数由策略在处理事件时维护；`auditBehind` 由 `StateSnapshotStore.auditAsync` 的结果驱动（§9.7）；`health()` 不返回无法填充的字段。
 
 ## 9. daily_init
 
@@ -1406,15 +1406,20 @@ pnl          = Carry.pnl + legA.snapshotRealized + legB.snapshotRealized
 文件是下一轮输入，因此 `persist` 是"必须成功"的一次性动作，不是 best-effort。
 
 ```text
-1. 生成 S（快照文本，字节唯一）；H = sha256(S)；D+1 = 下一交易日
-   "交易日" = 交易所交易日，不是日历日：夜盘（21:00 起）属于次一交易日，
-   因此 D+1 取"当前 session 所属交易日的下一交易日"，跨越零点时不能按日历加一天
+1. 生成 S（快照文本，字节唯一）；H = sha256(S)；T = 快照作为输入的交易日
+   "交易日" = 交易所交易日，不是日历日：夜盘（21:00 起）属于次一交易日。
+   一个交易日有两段：夜盘（T-1 21:00 到 T 02:30）与日盘（T 09:00 到 T 15:00），
+   两段各跑一次进程，各自收尾写一次快照。因此 T 由窗口形状决定，不看日历：
+     control 窗口跨零点（结束时刻不晚于开始时刻）= 本场是夜盘段，
+       收尾时该交易日还没跑日盘 -> T = 当前 tradingDay
+     否则 = 本场是日盘段，收尾即当日终结 -> T = 当前 tradingDay + 1
+   若夜盘段也写 +1，日盘启动会以 WRONG_TRADING_DAY 拒掉这份文件，每天日盘都起不来
 2. 写 daily_init.<sid>.tmp，fsync(fd)
 3. 回读 tmp，按 header 解析并逐字段比对 S；不一致 -> 重试一次，仍失败 -> Failed(FILE_VERIFY)
 4. 把当前 daily_init.<sid> 复制/硬链为 .prev（尽力，失败不影响正确性；必须在替换前做）
 5. rename(tmp -> daily_init.<sid>)，fsync(dir)
 6. 写 daily_init.<sid>.meta.tmp
-   （forTradingDay=D+1, seq=n+1, sha256=H, writtenAt, consumedFor=null, dirty=false），
+   （forTradingDay=T, seq=n+1, sha256=H, writtenAt, consumedFor=null, dirty=false），
    fsync -> rename -> fsync(dir)
 7. auditAsync(snapshot) 交给 DB 审计通道
 ```
@@ -1427,13 +1432,13 @@ pnl          = Carry.pnl + legA.snapshotRealized + legB.snapshotRealized
 - 重试策略：`FILE_WRITE`/`FILE_VERIFY` 退避重试，耗尽后 `FAILED` 并告警；不能因为"文件还在"就当成功。
 - 盘中崩溃不会写快照；下次启动靠 meta 的 `forTradingDay` 判定"漏了一天"，按 §9.5 拒绝自动启动。
 - `dirty` 的生命周期只有三处：`Resume` 时置真并**原子重写** meta；`persist` 写新快照时置 false；`--resign` 时置 false 并记审计。三处缺一，`dirty` 就会变成"要么无效、要么永久拦截"。
-- `consumedFor` 在 `persist` 时写 `null`（新快照尚未被任何交易日消费），在 `onStart` 成功应用后写当日。
+- `consumedFor` 在 `persist` 时写 `null`（新快照尚未被任何交易日消费），在 `onStart` 成功应用后写当日；`--resign` 把它清回 `null`。同一交易日的第二段正常情况下读到的是上一段收尾写的新快照（`consumedFor` 已是 `null`），只有上一段被杀、没写出新快照时才落到这条人工出口（详见 §9.5）。
 - `.prev` 每天只保留一份：同一天第三次停止会覆盖真正的"上一交易日快照"。如果需要多日回滚，另加按交易日命名的归档，不在本设计范围。
 
 meta 字段：
 
 ```text
-forTradingDay  该快照作为哪一交易日的输入（D+1）
+forTradingDay  该快照作为哪一交易日的输入（夜盘段写当日，日盘段写次日）
 seq            单调递增；同一交易日重复写入时递增
 sha256         快照文本的 sha256
 writtenAt      写入时间
@@ -1454,13 +1459,29 @@ dirty          Resume 后置真：快照已被后续交易超越，下次启动�
 | `meta.forTradingDay != 今天` | 漏了一天：前一天没收尾，或盘中崩溃 | fail closed，人工确认 |
 | `meta.consumedFor == 今天` | 当天已经启动过（盘中重启） | 不自动启动，转人工对账 |
 | `meta.dirty == true` | 快照被 Resume 之后的交易超越 | fail closed；唯一出口是 `--resign`（清 `dirty` + 审计）。启动失败时没有运行中的策略，不存在"重新生成快照" |
+| 同日再启动（`consumedFor == 今天`） | 当天启动过，或上一段被杀没写快照 | 转人工对账；确认文件仍与账户一致后 `--resign` 解除（`--resign` 同时清 `dirty` 与 `consumedFor`，保留 `forTradingDay` 与已校验的 hash） |
 | 全部匹配 | 正常交接 | 启动，`onStart` 成功后回写 `consumedFor` |
 
 - 绝不自动用 DB 覆盖文件；只提供显式运维命令 `--restore-from-db`（需人工确认）。
 - `.prev` 只用于人工取证，**不参与自动恢复**：它的 hash 不在任何 meta 里，无法校验；自动读它会变成"用一份没有校验的快照开机"。
 - 文件损坏且 meta 完好时，唯一出口是 `--restore-from-db` 或人工修复后 `--resign`。
+- 停机也是收尾：`SIGTERM` 先让策略走 `EXITING`（撤单、对冲、写快照）。等不到 `STOPPED` 时（默认 60 秒）由运行时调 `snapshotNow()` 立即把当前账本落盘再退出；不写就会让下一段读到 `consumedFor` 仍为本日的旧文件，等于每次停机都欠一次人工 `--resign`。
 
-### 9.6 DB 审计
+### 9.6 一天两段的部署契约
+
+一个交易日的两段各起一次进程，所以**一个 control 文件不够用**：它只有一对起止时间，跨零点（夜盘）与不跨零点（日盘）是两种形状。部署契约：
+
+```text
+/etc/quantlink/fasttrade/control.day.cfg     09:00-15:00 段
+/etc/quantlink/fasttrade/control.night.cfg   21:00-02:30 段
+/etc/quantlink/fasttrade/control.cfg        两者都没有时的回退
+```
+
+启动脚本按本地时钟选：20:00–03:00 用 `control.night.cfg`，其余用 `control.day.cfg`。选错窗口的后果不是"起不来"，而是**起来后立刻 `END_OF_DAY` 进 `EXITING`**（收盘窗口落在过去），看上去像策略闪退。
+
+发布包由 `FASTTRADE_CONFIG_DIR` 携带这三份 control、模型与费率文件，首次安装落到 `/etc/quantlink/fasttrade/`，已存在的不覆盖。
+
+### 9.7 DB 审计
 
 ```text
 auditAsync(snapshot):
@@ -1475,10 +1496,10 @@ auditAsync(snapshot):
 ```
 
 - DB 失败不阻塞下一交易日，因为输入文件已经正确。
-- `AUDIT_PENDING.<sid>` 存在时禁止部署/改参（见 §9.7）；标记是空文件，不改 `daily_init` 格式。
+- `AUDIT_PENDING.<sid>` 存在时禁止部署/改参（见 §9.8）；标记是空文件，不改 `daily_init` 格式。
 - `auditBehind` 必须进 `StrategyHealth` 与运维指标，不能只写日志。
 
-### 9.7 tbadmin_agent 契约
+### 9.8 tbadmin_agent 契约
 
 已核实的行为：
 
