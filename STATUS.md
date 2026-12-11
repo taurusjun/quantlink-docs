@@ -1,6 +1,6 @@
 # 当前状态
 
-最后更新：2026-12-10
+最后更新：2026-12-11
 
 ## 当前目标
 
@@ -59,9 +59,13 @@
 | `quantlink-deploy` | data integrated | `docs/version-matrix.md` |
 | `quantlink-docs` | v4 current | `设计/v4/` |
 
-## 当前焦点（2026-12-10）
+## 当前焦点（2026-12-11）
 
-一天两段的连锁缺陷与回报链路，交接见 `handoffs/2026-12-10-two-sessions-and-response-path.md`。
+**G12 主动价交叉定价已处置**：交叉/改进分支仍不实现，模型出现 10 个定价键即拒绝启动（`CROSS` 不再归入 inert）；主动价算出 0 时按权威重取同侧最优价并改发 `LIMIT + DAY`，三处价格点（正常对冲、退出期腿 B 对冲、退出期腿 A 平仓）都有同价同向守卫。覆盖清单改为以 `003` §2.1–§2.3 为准（41 个模型键），扫描脚本退成校验。交接见 `handoffs/2026-12-11-g12-cross-pricing.md`。
+
+### 一天两段与回报链路（2026-12-10）
+
+交接见 `handoffs/2026-12-10-two-sessions-and-response-path.md`。
 
 **一个交易日两段（夜盘 + 日盘）曾经全线不可运营**，四个缺陷连在一起：
 
@@ -157,29 +161,17 @@ ORSServer::ProcessRequest               ← Aeron poll 线程
 5. FastTrade E2E 在 TradeBot 实现后再做。
 6. 如需要，再按子目录索引 `146/2/usr`、`opt`、`includeBak`；主代码已覆盖。
 7. CTP VenueSession / 24h soak / SimShengli 等窗口；更新版本矩阵和 handoff。
+8. G12 后续：在低价/大 tick 合约上构造 `bidB == repeat × SLOP × tick`，统计 `fasttrade.hedge.decision` 的 `repriced` 次数与 DAY 单存续时间（`004` §3 第 11 项）；`设计/权威/002` 的 `Pair.cpp` 命名与既有行号相对当前 tbsrc 副本有偏移，需专项复核。
 
 ## 最后验证
 
 ```text
-local: 9 个 current repo clean
-local: versions/1.0.0.env 7 个 ref 匹配 HEAD
-local: deploy.sh / gen_contract_cpp.sh bash -n OK
-local: fasttrade 只有 access-sdk（3 个 main 类），无 TradeBot 代码
-local: contract OrsResponse.eventId UUIDv7（eb16d02）
-local: ors ensureEventId() 仅空时生成（a39d051）
-local: sdk 暴露 validBids/validAsks + eventId（a36312b）
-190:   build OK
-190:   install rc=0
-190:   quantlink-aeron active
-190:   quantlink-simvenue@ors-simnow active
-190:   data gate night OK
-190:   data timers active
-190:   ORS ctest 20/20 通过（含 ctp_event_id）
-190:   venue-contract gradle test 9/9 通过
-146/3: codegraph status 12,274 files
-146/2/TradeBot: 520 files
-146/2/bld: 4,822 files
-146/2/dalong: 3,377 files
+190:   fasttrade :tradebot:test            192 tests / 0 failures
+190:   fasttrade-tradebot --check（现网 model.pair 19 键）  rc=0，strategy_count=1
+190:   含 CROSS 5 的模型 --check            rc=1，报错含 [CROSS=5]
+190:   tools/extract-authority-keys.sh      校验通过（28 可见 / 41 已核定）
+190:   ORS ctest                            20/20
+190:   venue-contract gradle test           9/9
 ```
 
 不要把凭据、完整日志、CSV 或原始 CTP 行写进本文件。

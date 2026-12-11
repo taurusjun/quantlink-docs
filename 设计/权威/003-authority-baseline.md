@@ -67,7 +67,7 @@
 - 读到后 tickSize/lotSize 仍为 -1 也 `exit(1)`（`:1678-1682`）。
 - 交易所决定 `m_sendInLots`：SFE/INE/DCE/CFFEX/ZCE/GFEX 为 true（`:1617-1618`、`:1665-1670`），SH/SZ 为 false（`:1620-1621`）。乘数 `m_priceMultiplier = (sendInLots ? lotSize : 1) * m_contractFactor / m_priceFactor`（`:428-429`）；期货六所把 `m_priceFactor` 置 1（`:1614-1615`），`m_contractFactor` 默认 1（`:62-63`）。ag 样例 tickSize=1.0、lotSize=15，乘数=15。
 - 六个所在权威侧同权：没有交易所白名单，也没有「某所不支持某订单类型」的前置检查。
-- tickSize 的消费点：`SLOP × tick`（`Strategies/PairwiseArbStrategy.cpp:805`、`:824`）、`AVG_SPREAD_AWAY × tick`（`:872`）、`FADE_TICKS × tick`（`:1314`、`:1333`）。
+- tickSize 的消费点：`SLOP × tick`（`Strategies/PairwiseArbStrategy.cpp:797`、`:816`）、`AVG_SPREAD_AWAY × tick`（`:872`）、`FADE_TICKS × tick`（`:1314`、`:1333`）。
 
 ### 1.5 daily_init
 
@@ -107,7 +107,7 @@
 
 pair 路径涉及的模型键分三类：参与决策（§2.1）、读入但不影响决策（§2.2）、没有模型入口（§2.3）。两个派生标志 `USE_PERCENT`、`USE_AHEAD_PERCENT` 不是模型键，单独列在 §2.2 以说明来源；`TVAR_KEY`、`TCACHE_KEY` 的读取点在基类 `ExecutionStrategy` 的构造函数里，也一并列出。另有 10 个键 `AddThreshold` 认识、但 pair 路径没有读取点（§2.5）。构造期键 `MAX_PRICE`/`MIN_PRICE`/`AHEAD_SIZE` 在 `ExecutionStrategy` 构造函数里被原地乘 `priceFactor`/`lotSize`（`Strategies/ExecutionStrategy.cpp:60-76`），三个对象共用同一 `ThresholdSet` 会乘三次，SFE `priceFactor=1` 样例不受影响。
 
-### 2.1 参与决策的键（22 个）
+### 2.1 参与决策的键（31 个）
 
 | 键 | 权威行为 | 位置 |
 |---|---|---|
@@ -129,10 +129,19 @@ pair 路径涉及的模型键分三类：参与决策（§2.1）、读入但不�
 | `TVAR_KEY` | `>0` 时建共享内存 `tvar` 通道，行情回调里读 `tValue`，参与 `avgSpreadRatio`；缺省 -1 不建 | `Strategies/ExecutionStrategy.cpp:101-107`、`Strategies/PairwiseArbStrategy.cpp:851-860` |
 | `AVG_SPREAD_AWAY` | `abs(currSpread − avgSpread) > tick × 该值` → 置 invalid 并 `HandleSquareoffNow()` | `Strategies/PairwiseArbStrategy.cpp:872-883` |
 | `FIX_SIZE` | 深度价累计量：从最优档累加数量，首次 ≥ `FIX_SIZE` 的档价就是深度价 | `Strategies/PairwiseArbStrategy.cpp:1311-1347` |
-| `SLOP` | 对冲价 = 对手价 ∓ `(++repeat) × SLOP × tick` | `Strategies/PairwiseArbStrategy.cpp:805`、`:824` |
+| `SLOP` | 对冲价 = 对手价 ∓ `(++repeat) × SLOP × tick` | `Strategies/PairwiseArbStrategy.cpp:797`、`:816` |
 | `HEDGE_THRES` | 构造时 `hedge_thres_qty = HEDGE_THRES × max(SIZE,BID_SIZE,ASK_SIZE)`；回报路径 `abs(exposure) >= hedge_thres_qty - 1e-9` 即对冲 | `Strategies/PairwiseArbStrategy.cpp:130-131`、`:780` |
 | `FADE_TICKS` | 该侧有档但累计不足时取最末有效档 ∓ `FADE_TICKS × tick`；该侧无档则深度价为 0 | `Strategies/PairwiseArbStrategy.cpp:1314`、`:1333` |
-| `CROSS` | 模型键 `CROSS` 在 `GetBidPrice`/`GetAskPrice` 的 `level == 0` 分支被读（`:1260`、`:1391`）；被动报价价在 `level=0` 时已被 `Pair.cpp:275` 排除为 0 不会进入，但主动价路径（`Hedge`/`Flat`/waiting-stop）以 `level=0` 调用且价格可能算出 0，此时进入该分支并读取 `CROSS`/`CLOSE_CROSS` | `Strategies/ExecutionStrategy.cpp:1260`、`:1391` |
+| `CROSS` | 模型键 `CROSS` 在 `GetBidPrice`/`GetAskPrice` 的 `level == 0` 分支被读（`:1263`、`:1394`）；被动报价价在四本盘口任一为 0 时已被 `Strategies/PairwiseArbStrategy.cpp:267` 排除，不会进入，但主动价路径（`Hedge`/`Flat`/waiting-stop）以 `level=0` 调用且价格可能算出 0，此时进入该分支并读取 `CROSS`/`CLOSE_CROSS` | `Strategies/ExecutionStrategy.cpp:1260`、`:1391` |
+| `CLOSE_CROSS` | 净空方向的交叉阈值：`netpos < 0` 时判据是 `bidCross > place + CLOSE_CROSS`（卖侧对称）；`CLOSE_CROSS` 未被解析时 `CROSS` 会覆盖它（键序敏感，`TBU.cpp:2891-2892`） | `main/TradeBotUtils.cpp:2894`、`Strategies/ExecutionStrategy.cpp:1263`、`:1394` |
+| `MAX_CROSS` | 无直接读点，但会**覆盖** `MAX_SHORT_CROSS` 与 `MAX_LONG_CROSS`（键序敏感：`MAX_LONG_CROSS 5` 后跟 `MAX_CROSS 1e9` 会把 5 抹掉） | `main/TradeBotUtils.cpp:2926-2930` |
+| `MAX_LONG_CROSS` | 交叉分支的价差上限：`spread <= MAX_LONG_CROSS` | `main/TradeBotUtils.cpp:2957`、`Strategies/ExecutionStrategy.cpp:1263`、`:1394` |
+| `MAX_SHORT_CROSS` | 净空方向交叉分支的价差上限：`spread <= MAX_SHORT_CROSS` | `main/TradeBotUtils.cpp:2955`、`Strategies/ExecutionStrategy.cpp:1263`、`:1394` |
+| `CROSS_TICKS` | 交叉价的加跳数：`> 0` 时 `price = askPx + CROSS_TICKS × tick`（卖侧为 `bidPx − CROSS_TICKS × tick`），优先于 `CROSS_TARGET` 与 `askPx` | `main/TradeBotUtils.cpp:2901`、`Strategies/ExecutionStrategy.cpp:1268`、`:1399` |
+| `CROSS_TARGET` | `== 1` 时交叉价取 `targetPrice` 取整到 tick：买侧 `(int)(target/tick)×tick`（向零截断）、卖侧 `ceil(target/tick)×tick`，**不对称** | `main/TradeBotUtils.cpp:2899`、`Strategies/ExecutionStrategy.cpp:1270`、`:1401` |
+| `IMPROVE` | 让一 tick 分支的阈值：`bidImprove > place + IMPROVE` 时进改进分支，要求该价位在簿且 `quantAhead > 0`（无「不在簿上」的放行） | `main/TradeBotUtils.cpp:2880`、`Strategies/ExecutionStrategy.cpp:1300`、`:1431` |
+| `CLOSE_IMPROVE` | 净空方向的让价系数：`netpos < 0` 且 `CLOSE_IMPROVE ∈ (0,1]` 时按 `spread × CLOSE_IMPROVE / 2` 计算让价 tick 数，要求 `ticks >= 1`；该分支允许「价位不在簿上」 | `main/TradeBotUtils.cpp:2905`、`Strategies/ExecutionStrategy.cpp:1279-1281`、`:1410-1412` |
+| `CLOSE_PNL` | 让价分支是否用双参 `CalculatePNL` 判盈亏：为真时判，为假时直接放行。解析是 `if (atoi(value) == 0) CLOSE_PNL = false;`，默认 `true`，所以 `CLOSE_PNL 1` 是 no-op | `main/TradeBotUtils.cpp:2813`、`Strategies/ExecutionStrategy.cpp:1284`、`:1415` |
 
 ### 2.2 读入但不参与决策的键（10 个）
 
@@ -201,7 +210,7 @@ pair 路径涉及的模型键分三类：参与决策（§2.1）、读入但不�
 - 卖门 `ShortSpreadRatio1 > avgSpreadRatio + askPlace`（`:289`），买门 `LongSpreadRatio1 < avgSpreadRatio − bidPlace`（`:350`）。
 - 净仓门：卖要求 `−netpos < ASK_MAX_SIZE`（`:295`），买要求 `netpos < BID_MAX_SIZE`（`:355`）；到上限时撤该侧全部（`:340-346`、`:397-403`）。
 - 笔量：`ask_qty = min(ASK_SIZE, ASK_MAX_SIZE + netpos − sellOpenQty)`（`:331-333`）、`bid_qty = min(BID_SIZE, BID_MAX_SIZE − netpos − buyOpenQty)`（`:388-390`）；结果 `<= 0` 不发。
-- 同向在途：`openOrders > SUPPORTING_ORDERS` 或量已到上限时不新发；若目标价在该侧簿上无单且优于最远一单（卖比最高卖价低、买比最低买价高），撤最远一单（`:299-328`、`:357-384`）；新单发送在另一分支（`:329-335`、`:386-395`）。因此 A 腿被动报价同向最多同时挂 `SUPPORTING_ORDERS + 1` 张；B 腿对冲单另有硬编码在途上限 2（`:802`、`:820`）。
+- 同向在途：`openOrders > SUPPORTING_ORDERS` 或量已到上限时不新发；若目标价在该侧簿上无单且优于最远一单（卖比最高卖价低、买比最低买价高），撤最远一单（`:299-328`、`:357-384`）；新单发送在另一分支（`:329-335`、`:386-395`）。因此 A 腿被动报价同向最多同时挂 `SUPPORTING_ORDERS + 1` 张；B 腿对冲单另有硬编码在途上限 2（`:796`、`:815`）。
 - 被动报价的订单类型是 `STANDARD`（即 `DAY`），不是 `CROSS`；档位价直接取 A 腿同档（`GetBidPrice_first`/`GetAskPrice_first`，`:1160-1198`），除 §3.5 的让价分支外不改价。
 
 ### 3.3 撤单与在途单
@@ -233,13 +242,13 @@ pair 路径涉及的模型键分三类：参与决策（§2.1）、读入但不�
 ### 3.6 对冲
 
 - 两条触发路径：
-  - 报价尾：本轮报价循环走完（四个阈值非 -1 且两腿 best 非 0）执行 `m_agg_repeat = 0; Hedge();`（`:406-408`）。不看阈值、不看 10ms、不看 flow-control。
+  - 报价尾：本轮报价循环走完（四个阈值非 -1 且两腿 best 非 0）执行 `m_agg_repeat = 0; Hedge();`（`:399-400`）。不看阈值、不看 10ms、不看 flow-control。
   - 回报路径：`m_Active && !m_wating_stop` 时由 `ShouldHedge` 门控（`:631-638`）：先过 flow-control 时间门（`:749-753`）；A 腿订单全成（`status == TRADED`）直接触发（`:758-767`）；否则 B 腿 `Response_Type == 7`（`CANCEL_CONFIRM`，与 `CANCEL_ORDER_REJECT` 同值，002 #18）或任一腿成交（`:768-774`）时，`abs(Exposure()) >= m_hedge_thres_qty - 1e-9`（`:780`）或（敞口 ≠ 0 且距 `m_lastTradeTime` ≥ 10ms）（`:786`）才触发。
-- `Hedge()`（`:797-838`）：`exposure > 0` 且 B 腿卖在途 < 2 → 以 `B.bidPx[0] − (++m_agg_repeat) × SLOP × B.tick` 卖 `exposure`；`exposure < 0` 且买在途 < 2 → `B.askPx[0] + (++m_agg_repeat) × SLOP × tick` 买 `−exposure`；同向在途 ≥ 2 不发（`:802`、`:820`）。每发一张把 `m_lastTradeTime` 更新为当前时间（`:807`、`:826`）。
+- `Hedge()`（`:789-830`）：`exposure > 0` 且 B 腿卖在途 < 2 → 以 `B.bidPx[0] − (++m_agg_repeat) × SLOP × B.tick` 卖 `exposure`；`exposure < 0` 且买在途 < 2 → `B.askPx[0] + (++m_agg_repeat) × SLOP × tick` 买 `−exposure`；同向在途 ≥ 2 不发（`:796`、`:815`）。每发一张把 `m_lastTradeTime` 更新为当前时间（`:807`、`:826`）。
 - `m_lastTradeTime` 初值 `UINT64_MAX`（`:19`）；A 腿成交且（换了订单号 或 该单全成）时重写（`:575-582`）。
 - `m_agg_repeat` 在报价尾归零（`:407`），信号恢复时置 1（`:1024`）；一个报价周期内每发一张对冲单加 1。
 - 成交方式：对冲单以 `CROSS` 发出，`CommonClient::SendNewOrder` 把 `CROSS` 映射成 `Duration = FAK`、其余 `DAY`（`main/CommonClient.cpp:998-1001`）——立即成交否则撤销，不挂单。
-- 数量：`Exposure() = A.net + B.net − B.sellOpenQty + B.buyOpenQty`（`:641-646`），对冲量直接取 `Exposure()`，两腿 1:1；`PRICE_RATIO`、`LEG1_MULTI`、`LEG2_MULTI` 不参与数量。
+- 数量：`Exposure() = A.net + B.net − B.sellOpenQty + B.buyOpenQty`（`:633-638`），对冲量直接取 `Exposure()`，两腿 1:1；`PRICE_RATIO`、`LEG1_MULTI`、`LEG2_MULTI` 不参与数量。
 - 阈值 `m_hedge_thres_qty` 构造时算一次（`:130-131`），`SIGUSR2` 重载模型后不跟着变。
 
 ### 3.7 拒单上限与超限动作
