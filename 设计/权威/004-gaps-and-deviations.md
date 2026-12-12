@@ -22,11 +22,10 @@
 
 - 权威（`003` §3.6）：回报路径在 leg A 订单全成、leg B 撤单被拒（枚举值 7，与 `CANCEL_CONFIRM` 同值）、或任一腿任意成交时进入判定，再按阈值或 10ms 间隔决定；阈值判据是 `abs(Exposure()) >= m_hedge_thres_qty - 1e-9`（`PairwiseArbStrategy.cpp:780`），带浮点容差；10ms 基准初值 `UINT64_MAX`，在 leg A 成交与发对冲单时重写。
 - 我们：
-  1. 腿 B 撤单被拒不触发：`CancelRejected` 只更新账本（`PairArbStrategy.java:285-287`），不调 `hedge`。
-  2. 10ms 基准初值 0、且只在发对冲单时刷新（`:424`）；leg A 成交不刷新（`:253-279`）。首笔 leg A 成交后，间隔分支立即成立。
-  3. `legAFullyTraded` 只在 leg A 成交时重写（`:267-269`），leg B 事件沿用上一次的值；leg A 曾全成后，腿 B 的成交回报可能直接走「leg A 全成」早退，绕过阈值/间隔。
-  4. 阈值比较没有浮点容差：`Math.abs(in.exposure()) >= threshold`（`hedge/HedgePlanner.java:54-55`），权威是 `>= threshold - 1e-9`。阈值算出 1.0000000000000002 这类值时，敞口 1 我们不触发、权威触发。
-- 影响：腿 B 撤单被拒不补对冲；首笔成交后比权威更早发对冲；腿 A 曾全成后，腿 B 的成交回报可能绕过阈值；浮点阈值边界上我们比权威少触发一次对冲。笔数与让价成本随行情路径偏离。
+  1. 腿 B 撤单被拒不触发对冲：`CancelRejected` 只记拒单并更新账本（`pairarb/PairArbStrategy.java:289-296`），不调 `hedge`。
+  2. 10ms 基准初值 0、且只在发对冲单时刷新（`:446`）；leg A 成交只刷新 `legAFullyTraded`（`:271-282`），不刷新基准。首笔 leg A 成交后，间隔分支立即成立。
+  3. `legAFullyTraded` 是策略级字段（`:105`），只在 leg A 成交时重写（`:272`），leg B 事件沿用上一次的值；leg A 曾全成后，腿 B 的成交回报可能直接走「leg A 全成」早退，绕过阈值/间隔。
+- 影响：腿 B 撤单被拒不补对冲；首笔成交后比权威更早发对冲；腿 A 曾全成后，腿 B 的成交回报可能绕过阈值。笔数与让价成本随行情路径偏离。阈值比较已带浮点容差（`hedge/HedgePlanner.java:10`、`:61-62`），不再是差距。
 - 风险：中。只影响对冲时点与笔数，不直接留下敞口。
 
 ### G3 拒单计数口径不同
