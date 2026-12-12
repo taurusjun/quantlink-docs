@@ -9,7 +9,7 @@
   2. 「权威不做」以「没有读取点」或「读取点不在 pair 可达路径上」为据，不因为某个策略没用过就断言。
   3. 每条差距的最坏后果写进「影响」，严重程度写进标题的风险。
 
-## 1. 差距清单（G1–G11）
+## 1. 差距清单（G1–G10）
 
 ### G1 FAK 在 CFFEX/CZCE 被 ORS 拒单
 
@@ -42,49 +42,42 @@
 - 影响：模型漏写这三个键时，报价层数、同向在途单上限与停机阈值全部不同；`AVG_SPREAD_AWAY` 差 5 倍会让我们在正常价差波动里停机。
 - 风险：中。只在模型漏写这三个键时生效。
 
-### G5 control 8 token 视为单腿
-
-- 权威（`003` §1.1）：`TokenCount == 8` 即 `pairStrat = true`，只是没有独立的腿 B 交易所。
-- 我们：`PAIR_TOKENS=9`，`tokens.length < 9` 返回 `legBSymbol=null` 的 `ControlFile`（`app/ControlFile.java:39`、`:99-103`），随后 `ConfigRepository.java:91-94` 拒绝启动。
-- 影响：权威合法的 8 token 控制行在我们这里起不来，且报错指向「control file has no second leg」，不是 token 数。
-- 风险：中。合法输入起不来，属可用性，不产生错误交易。
-
-### G6 运营控制面只有 Stop 有生产者
+### G5 运营控制面只有 Stop 有生产者
 
 - 权威（`003` §1.7）：信号分四支，分别负责停策略、恢复、激进停策略与重载模型；`./config/signal.txt` 决定符号命中。
 - 我们：`strategy/ControlEvent.java` 的 `Resume`/`SetExternalOffset` 有消费者（`PairArbStrategy.java:365-374`），`ReloadThresholds` 是空实现（`:375-377`），但三者都没有生产者——`onControl` 的调用点只有进程下线（`app/TradeBotMain.java:178`）与策略失败（`app/TradeBotApp.java:344`）。
 - 影响：停一次只能重启进程；`tValue` 式外部偏移没有入口，`effective()` 恒等于 `ewma`，模型里的 `TVAR_KEY` 也会因未登记被拒绝；盘中改参数无法生效。
 - 风险：中。停机与改参只能重启，盘中失控时没有软着陆手段。
 
-### G7 模型行注释、空行截断与 fee 表解析
+### G6 模型行注释、空行截断与 fee 表解析
 
 - 权威（`003` §1.2、§1.3）：模型行按 token 数分流，`>2` 视为指标/腿定义行；空行即停止解析，之后的键被静默忽略；`fee.csv` 按位置取列、前缀匹配、最后一条命中生效，且只按 leg A 查一次、两腿共用。
 - 我们：模型行先剥 `#` 注释再解析，空行跳过继续读（`app/ModelFile.java:42-67`）；`fee.csv` 按表头列名取值、精确匹配、首个命中生效（`app/FeeFile.java:45-70`、`:66`），两条腿各查一次（`app/ConfigRepository.java:119-120`、`:160`）。
 - 影响：`MAX_SIZE 100 # note` 这类行权威会当指标/腿定义行解析，合约查不到就退出，我们能读；模型中间有空行时权威只读到空行为止，我们继续读后面的键，同一份文件可能得到不同参数；fee 的匹配顺序与费率来源不同（权威两腿用 leg A 费率），PnL 口径会分叉；无表头的权威 fee 文件我们直接解析失败。
 - 风险：中低。同一份输入两侧读到不同参数，但差异可预判、可洗文件消除。
 
-### G8 未校验两腿同名
+### G7 未校验两腿同名
 
 - 权威（`003` §1.5）：`m_origbaseName1 == m_origbaseName2` 时 `exit(-1)`。
 - 我们：`ConfigRepository.pairStrategy` 只校验两条腿在模型合约行里（`app/ConfigRepository.java:123-128`），`ControlFile` 的构造校验也只要求腿 B 有名字、有交易所（`app/ControlFile.java:41-57`），没有同名判断。
 - 影响：误配同名腿会启动成功，敞口与对冲都算在同一合约上，结果是自成交式的空转。
 - 风险：低。只在误配同名腿时发生。
 
-### G9 模型相对路径的解析基准不同
+### G8 模型相对路径的解析基准不同
 
 - 权威（`003` §1.1）：模型路径原样 `open`，相对进程工作目录。
 - 我们：相对 control 文件所在目录（`app/ControlFile.java:74`、`:106-113`）。
 - 影响：同一份 control 行（`../data/model_x`）在两种基准下指向不同文件；从不同目录启动会得到不同模型。
 - 风险：低。只在相对路径加非预期工作目录时发生。
 
-### G10 盘口无效时跳过撤单
+### G9 盘口无效时跳过撤单
 
 - 权威（`003` §3.1、§3.3）：撤单判据在报价前置门之前执行；两腿任一 `bidPx[0]`/`askPx[0]` 为 0 时，仍按当前盘口算出的深度价跑一遍撤单（深度价被置 0 时判据退化），然后 `return` 不发新报价。
 - 我们：价格为 0 或越界时 `RiskPolicy` 返回 `PAUSE`（`risk/RiskPolicy.java:29-34`），`quoteCycle` 在 PAUSE 时直接返回（`PairArbStrategy.java:207-217`）；深度价算不出来时也在计划之前返回（`:218-225`）。两条路径都在 `QuotePlanner.cancelStale`（`quotearb/QuotePlanner.java:55-70`）之前退出，所以已有报价原样留在簿上。
 - 影响：腿 B 单侧空簿、停板或行情中断时，权威仍会按（可能退化的）撤单判据处理存量挂单，我们把它们留在簿上；行情恢复后这些旧价位的挂单可能先被成交，成交价与当时的深度价脱节。
 - 风险：低。只在盘口断档的边缘窗口影响存量挂单。
 
-### G11 主动价路径的交叉定价未实现
+### G10 主动价路径的交叉定价未实现
 
 - 权威（`003` §2.1）：主动价路径（`Hedge`/`Flat`/waiting-stop 补敞口）以 `level=0` 调 `GetBidPrice`/`GetAskPrice`（pair 路径入口 `Strategies/ExtraStrategy.cpp:151-152`、`:182-183`；基类 `ExecutionStrategy::SendBidOrder` 在 pair 不可达，`002` #24/#26）。算出的价落在 0 上时进 `level==0` 分支（`Strategies/ExecutionStrategy.cpp:1251-1311`、`:1382-1442`），用 `CROSS`/`CLOSE_CROSS`/`MAX_CROSS`/`MAX_LONG_CROSS`/`MAX_SHORT_CROSS`/`CROSS_TICKS`/`CROSS_TARGET`/`IMPROVE`/`CLOSE_IMPROVE`/`CLOSE_PNL` 决定是否改成交叉价或让一 tick，并用双参 `CalculatePNL` 判盈亏。默认值下两个分支都不命中：交叉要 `bidCross > place + 1e9`，改进要 `bidImprove > place + 1e9`，`CLOSE_IMPROVE = -1` 过不了 `> 0`。
 - 我们：分支未实现；模型出现这 10 个键即拒绝启动（见 D15）。算出的主动价恰为 0 时，正常对冲、退出期腿 B 对冲与退出期腿 A 平仓均重取该腿同侧最优价，改发 `LIMIT + DAY`；同价同向未终结单阻止重复发送（`hedge/HedgePlanner.java`、`pairarb/PairArbStrategy.java`、`leg/OrderBook.java`）。
@@ -129,14 +122,14 @@
 - 权威（`003` §1.3、§1.4）：`contractfile` + `fee.csv`，两腿共用 leg A 费率。
 - 我们：product-master `instruments.csv` + `fee.csv` 列名匹配，两腿各查一次，并与 control 交叉校验（`app/InstrumentMaster.java:31-76`、`app/FeeFile.java:37-84`、`app/ConfigRepository.java:119-128`）。
 - 理由：单一数据源、字段命名稳定。
-- 后果：数据管道未产出该行时我们起不来，权威只需 `contractfile` 有行；两腿费率可能不同（G7）。
+- 后果：数据管道未产出该行时我们起不来，权威只需 `contractfile` 有行；两腿费率可能不同（G6）。
 
 ### D6 模型与 control 的腿交叉校验
 
-- 权威（`003` §1.1）：不校验，腿名只来自 control。
-- 我们：两条腿的首 token 必须在模型合约行里，且与 control 符号按大写归一后逐字相等（`app/ConfigRepository.java:123-128`）。
-- 理由：防止「看的是 A 合约、交易的是 B 合约」。
-- 后果：模型只写指标行、不写合约行时拒绝启动；合约行首 token 的形态见本文 §3 第 6 项。
+- 权威（`001` §3.1）：不校验；腿名来自 control，**交易所来自 contractfile**（`common/Instrument.cpp:1598`），control 的 `secondExchange` 只存不读（`main/TradeBotUtils.cpp:1933-1943`）。8 token 就是双腿。
+- 我们：腿名必须在模型合约行里，且与 control 符号按大写归一后逐字相等（`app/ConfigRepository.java:123-128`）；**交易所由 product-master 决定**，control 写了交易所时只做一致性校验，8 token 没有声明就跳过（`app/ConfigRepository.java:113-116`、`applyContractFacts`）。
+- 理由：腿名交叉校验防止「看的是 A 合约、交易的是 B 合约」；交易所的真相与权威一致地放在数据文件里，而不是 control。
+- 后果：8 token 的 control 现在能启动（交易所取 product-master）；9 token 但交易所与 product-master 不一致时拒绝启动。模型只写指标行、不写合约行时仍拒绝。
 
 ### D7 一个进程一个策略
 
@@ -183,7 +176,7 @@
 
 ### D13 已实现盈亏的时点
 
-- 权威（`003` §3.10）：`pnl` 列含两腿 `GetRealPnl()`，后者把当前周期已平掉的部分（含部分平仓）立即计入。双参 `CalculatePNL(buy, sell)` 在主动价路径的 `level=0` 分支可达（`Strategies/ExecutionStrategy.cpp:1265`、`:1396`），因此费率也参与「这笔交叉价是否盈利」的判断（见 G11）。
+- 权威（`003` §3.10）：`pnl` 列含两腿 `GetRealPnl()`，后者把当前周期已平掉的部分（含部分平仓）立即计入。双参 `CalculatePNL(buy, sell)` 在主动价路径的 `level=0` 分支可达（`Strategies/ExecutionStrategy.cpp:1265`、`:1396`），因此费率也参与「这笔交叉价是否盈利」的判断（见 G10）。
 - 我们：`Position.realized()` 只在腿归零时累计 `realizedAtFlat`，持仓未平时 `realizedAtFlat` 为 0、只剩当日累计手续费的负值（`leg/Position.java:63-76`、`:103-105`）；快照对两腿各传一次（`PairArbStrategy.java:675-680`）。
 - 理由：按「平仓周期」结算，避免把浮盈写成已实现再跨日结转。
 - 后果：快照时有腿持仓则 `pnl` 低于账户权益，差额是未平仓腿的浮盈亏与当日已摊费用；逐笔对账口径与权威不同。
@@ -243,7 +236,7 @@
 | # | 项 | 为什么源码不够 | 怎么验 |
 |---|---|---|---|
 | 1 | 生产环境的 control/model/fee/daily_init 是否与样例一致 | 样例与备份只证明格式与样例取值，不证明生产取值。tbsrc 树内有 control/model/config 样例（`controls/day/control.TB_PAIR_STRAT.92201`、`controls/night/control.TB_PAIR_STRAT.92201`、`models/model.ag2506.ag2508.par.txt.92201`、`config/StrategyConfig.cfg`，见 `001` §2.1–§2.3）；fee/contractfile/daily_init 不在 tbsrc 树内，但本地备份在 `/Users/wangjun/PG/RD/backup/home/hft/TradeBot_China/data/`（见 `001` §2.4、`003` §1.3–§1.5）。备份的 `daily_init.*` 是旧格式，缺 `px1`/`px2`/`max_pnl`/`pnl` 四列（见 D1） | 取生产文件与样例/备份逐键比对，再跑 `--check`（`app/TradeBotMain.java:96`）比对模型键分类结果 |
-| 2 | `tValue` 外部价差偏移的生产方与取值范围 | 权威 `hftlib::tvar<T>` 只有 `load()` 的读点（`Strategies/ExecutionStrategy.cpp:101-107`、`Strategies/PairwiseArbStrategy.cpp:851-860`），`tvar.h` 的 `store()` 在 tbsrc 全树没有调用点，生产者不在源码树内；我们的 `SetExternalOffset` 无生产者（G6） | 从部署侧确认生产进程与取值范围 |
+| 2 | `tValue` 外部价差偏移的生产方与取值范围 | 权威 `hftlib::tvar<T>` 只有 `load()` 的读点（`Strategies/ExecutionStrategy.cpp:101-107`、`Strategies/PairwiseArbStrategy.cpp:851-860`），`tvar.h` 的 `store()` 在 tbsrc 全树没有调用点，生产者不在源码树内；我们的 `SetExternalOffset` 无生产者（G5） | 从部署侧确认生产进程与取值范围 |
 | 3 | flow-control 窗口的真实行为 | 可推导但取决于运行时时间戳：`m_last_flow_control_time` 是 `int`（`Strategies/include/PairwiseArbStrategy.h:109`），`getcurtime()` 纳秒截断进 int 后与 `NANOS_PER_SEC`（`Strategies/include/ExecutionStrategy.h:19` = 1e9）相加可能溢出为负。截断值为正时右边最大约 3.1e9，远小于左边纳秒时间戳（~1.7e18），门恒不成立；截断值为负时右边转 uint64 变成极大值，门恒成立。哪种发生取决于 `getcurtime()` 的低 32 位 | 取一次流控回报的时间戳，代入 `PairwiseArbStrategy.cpp:749-753` 与 `:697-701` 计算该门是否成立，据此判断 1 秒窗口（D14）是否可比 |
 | 8 | 退出期的 10 次 FAK 预算在实盘是否够用 | 成不成取决于盘口深度与 FAK 成交率，源码只能给出上限（`PairArbStrategy.java:97`） | 制造敞口后触发 stop，统计 `fasttrade.exit.hedge` 次数与收盘时的残留仓位（D10） |
 | 9 | 快照 `pnl` 与账户权益的差额 | 公式在源码里（`Strategies/ExtraStrategy.cpp:627-636` 的 `GetRealPnl`、`leg/Position.java:63-76`），但差额大小取决于收盘时的持仓与浮盈亏 | 收盘快照后与账户 PnL 对账，差额应与未平仓腿的浮盈亏同量级 |
