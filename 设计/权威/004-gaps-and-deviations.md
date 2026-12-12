@@ -94,7 +94,7 @@
 
 ### G12 主动价路径的交叉定价未实现
 
-- 权威（`003` §2.1）：主动价路径（`Hedge`/`Flat`/waiting-stop 补敞口）以 `level=0` 调 `GetBidPrice`/`GetAskPrice`（pair 路径入口 `Strategies/ExtraStrategy.cpp:151-152`、`:182-183`；基类 `ExecutionStrategy::SendBidOrder` 在 pair 不可达，`002` #24/#26）。算出的价落在 0 上时进 `level==0` 分支（`Strategies/ExecutionStrategy.cpp:1254-1314`、`:1385-1445`），用 `CROSS`/`CLOSE_CROSS`/`MAX_CROSS`/`MAX_LONG_CROSS`/`MAX_SHORT_CROSS`/`CROSS_TICKS`/`CROSS_TARGET`/`IMPROVE`/`CLOSE_IMPROVE`/`CLOSE_PNL` 决定是否改成交叉价或让一 tick，并用双参 `CalculatePNL` 判盈亏。默认值下两个分支都不命中：交叉要 `bidCross > place + 1e9`，改进要 `bidImprove > place + 1e9`，`CLOSE_IMPROVE = -1` 过不了 `> 0`。
+- 权威（`003` §2.1）：主动价路径（`Hedge`/`Flat`/waiting-stop 补敞口）以 `level=0` 调 `GetBidPrice`/`GetAskPrice`（pair 路径入口 `Strategies/ExtraStrategy.cpp:151-152`、`:182-183`；基类 `ExecutionStrategy::SendBidOrder` 在 pair 不可达，`002` #24/#26）。算出的价落在 0 上时进 `level==0` 分支（`Strategies/ExecutionStrategy.cpp:1251-1311`、`:1382-1442`），用 `CROSS`/`CLOSE_CROSS`/`MAX_CROSS`/`MAX_LONG_CROSS`/`MAX_SHORT_CROSS`/`CROSS_TICKS`/`CROSS_TARGET`/`IMPROVE`/`CLOSE_IMPROVE`/`CLOSE_PNL` 决定是否改成交叉价或让一 tick，并用双参 `CalculatePNL` 判盈亏。默认值下两个分支都不命中：交叉要 `bidCross > place + 1e9`，改进要 `bidImprove > place + 1e9`，`CLOSE_IMPROVE = -1` 过不了 `> 0`。
 - 我们：分支未实现；模型出现这 10 个键即拒绝启动（见 D15）。算出的主动价恰为 0 时，正常对冲、退出期腿 B 对冲与退出期腿 A 平仓均重取该腿同侧最优价，改发 `LIMIT + DAY`；同价同向未终结单阻止重复发送（`hedge/HedgePlanner.java`、`pairarb/PairArbStrategy.java`、`leg/OrderBook.java`）。
 - 影响：不配这 10 个键时，交叉/改进分支与权威一样不命中；配了起不来。0 价重取与权威一致。
 - 风险：低。fail-closed，无静默交易。
