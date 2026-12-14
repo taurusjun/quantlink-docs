@@ -9,23 +9,16 @@
   2. 「权威不做」以「没有读取点」或「读取点不在 pair 可达路径上」为据，不因为某个策略没用过就断言。
   3. 每条差距的最坏后果写进「影响」，严重程度写进标题的风险。
 
-## 1. 差距清单（G1–G3）
+## 1. 差距清单（G1–G2）
 
-### G1 拒单计数口径不同
-
-- 权威侧见 `003` §3.7。
-- 我们：计数口径已逐项对齐——新单被拒 `+2`、撤单被拒 `+1`（`PairArbStrategy.java:324`、`:314`），`100107`/`100104` 在回报末尾自减 1（`:343-347`、`risk/FlowControlCodes.java`）。仍有两处不同：单一计数器跨两腿共享，任何一腿的 `Ack`/`Fill`/`Canceled` 都清零（`:266`、`:301`、`:306`）；`risk/RiskPolicy.java:46-48` 只有一级 `> rejectLimit`，默认 200（`pairarb/PairArbConfig.java:81`），没有 `> REJECT_LIMIT-100` 的提前告警级别。
-- 影响：腿 A 的正常确认会把腿 B 累积的连续拒单清掉，混合交错时我们比权威更晚停机；超限前没有提前告警，越限只有 `fasttrade.risk.verdict` 与 `fasttrade.strategy.stop` 两条事后事实。
-- 风险：中。停机时点偏移；最坏是带着敞口停机（停机动作本身见 D12）。
-
-### G2 盘口无效时跳过撤单
+### G1 盘口无效时跳过撤单
 
 - 权威侧见 `003` §3.1、§3.3。
-- 我们：价格为 0 或越界时 `RiskPolicy` 返回 `PAUSE`（`risk/RiskPolicy.java:29-34`），`quoteCycle` 在 PAUSE 时直接返回（`PairArbStrategy.java:207-217`）；深度价算不出来时也在计划之前返回（`:218-225`）。两条路径都在 `QuotePlanner.cancelStale`（`quotearb/QuotePlanner.java:55-70`）之前退出，所以已有报价原样留在簿上。
+- 我们：价格为 0 或越界时 `RiskPolicy` 返回 `PAUSE`（`risk/RiskPolicy.java:29-34`），`quoteCycle` 在 PAUSE 时直接返回（`PairArbStrategy.java:218-227`）；深度价算不出来时也在计划之前返回（`:229-236`）。两条路径都在 `QuotePlanner.cancelStale`（`quotearb/QuotePlanner.java:55-70`）之前退出，所以已有报价原样留在簿上。
 - 影响：腿 B 单侧空簿、停板或行情中断时，权威仍会按（可能退化的）撤单判据处理存量挂单，我们把它们留在簿上；行情恢复后这些旧价位的挂单可能先被成交，成交价与当时的深度价脱节。
 - 风险：低。只在盘口断档的边缘窗口影响存量挂单。
 
-### G3 主动价路径的交叉定价未实现
+### G2 主动价路径的交叉定价未实现
 
 - 权威侧见 `003` §2.1、§2.6；0 价分支可达性见 `002` #23/#25，基类六参报单不可达见 #24/#26。
 - 我们：分支未实现；模型出现这 10 个键即拒绝启动（见 D15）。算出的主动价恰为 0 时，正常对冲、退出期腿 B 对冲与退出期腿 A 平仓均重取该腿同侧最优价，改发 `LIMIT + DAY`；同价同向未终结单阻止重复发送（`hedge/HedgePlanner.java`、`pairarb/PairArbStrategy.java`、`leg/OrderBook.java`）。
@@ -40,7 +33,7 @@
 - 我们（策略号）：把权威相互独立的 `--strategyID` 与 control `m_id` 合并为 control `token[3]`，同时作为策略键、ORS 策略号与 `daily_init.<sid>` 编号（`app/ConfigRepository.java:84`、`:120`、`:145-146`、`snapshot/StateSnapshotStore.java:156-160`）。
 - 我们（交易日）：control 窗口的结束不晚于开始时视为跨午夜，交易日取次日，直到该起点时刻再次到来（`app/TradingDay.java:43-51`）。我们没有人每次启动前手填日期。
 - 我们（写盘）：tmp + fsync、回读校验、`.prev`、原子替换、meta（sha256 + 交易日 + 消费标记）（`snapshot/StateSnapshotStore.java:48-94`、`snapshot/DailyInitProvider.java:26-69`）；首次部署要先用 `--bootstrap` 生成（`app/TradeBotMain.java:231-262`）。
-- 我们（归属）：夜盘把快照记在自己的交易日下，日盘记在次日（`pairarb/PairArbStrategy.java:719-721`）。启动时该日期必须等于本次进程的交易日（`snapshot/DailyInitProvider.java:47`），否则 `WRONG_TRADING_DAY`。
+- 我们（归属）：夜盘把快照记在自己的交易日下，日盘记在次日（`pairarb/PairArbStrategy.java:730-732`）。启动时该日期必须等于本次进程的交易日（`snapshot/DailyInitProvider.java:47`），否则 `WRONG_TRADING_DAY`。
 - 理由：策略号只保留一个部署来源，避免同一进程的策略键与恢复文件编号分叉；日期与写盘协议挡住把旧文件或半个文件当成今日起点的事故。快照在我们这里还要充当交接棒：夜盘交给同一交易日的日盘，日盘交给次日夜盘，而次日夜盘的交易日已经进了一天，所以两段必须记在不同的日子。
 - 后果：迁移必须按 control `token[3]` 重建快照，不能沿用权威 `--strategyID` 推断文件名；两者不同的权威配置在我们这里会对应不同的快照编号。权威的 daily_init 没有 meta，我们直接读会拒绝，迁移必须先跑 `--bootstrap`（现场备份格式见 `003` §1.5）；`--resign` 是解除「当日已消费」的唯一入口。漏跑一段会断链：日盘没跑，次日夜盘读到的是前一个交易日的快照，被 `WRONG_TRADING_DAY` 拒绝，只能 `--resign` 或人工改 meta。换成按日历日匹配可以消掉断链，代价是失去「旧文件不可用」这条保护。交易日靠窗口推导，窗口与部署不一致时（例如日盘用了夜盘的 control）会推出错误的日期并当场自停。
 
@@ -91,7 +84,7 @@
 ### D8 回撤告警频率
 
 - 权威侧见 `003` §3.11。
-- 我们：每段越界只报一条 `fasttrade.risk.drawdown`，恢复到阈值内后重新布防（`PairArbStrategy.java:728-752`）。
+- 我们：每段越界只报一条 `fasttrade.risk.drawdown`，恢复到阈值内后重新布防（`PairArbStrategy.java:739-763`）。
 - 理由：行情级刷屏会淹没事实流。
 - 后果：告警次数不能用于统计，只能看首次越界时间。
 
@@ -105,14 +98,14 @@
 ### D10 停止后的退出与平仓
 
 - 权威侧见 `003` §3.8、§3.9。
-- 我们：`stop()` 置 EXITING 并按 `StopPlan` 分档（`risk/StopPlan.java:17-25`）：NORMAL 撤单后用腿 B FAK 把敞口打到零，LEG2_REJECT 撤单后把 leg A 平到零，RISK/SPREAD_AWAY/END_OF_DAY 只撤单；每次按对手价 ∓ `SLOP×tick` 发全量 FAK，最多 10 次（`PairArbStrategy.java:97`、`:489-507`、`:529-621`）。
+- 我们：`stop()` 置 EXITING 并按 `StopPlan` 分档（`risk/StopPlan.java:17-25`）：NORMAL 撤单后用腿 B FAK 把敞口打到零，LEG2_REJECT 撤单后把 leg A 平到零，RISK/SPREAD_AWAY/END_OF_DAY 只撤单；每次按对手价 ∓ `SLOP×tick` 发全量 FAK，最多 10 次（`PairArbStrategy.java:97`、`:500-518`、`:540-632`）。
 - 理由：停机必须落在一个确定的仓位状态，否则次日从快照恢复的仓位与账户不一致。
 - 后果：退出会主动吃单，多出手续费与冲击成本；10 次内没打平就带残仓写快照。
 
 ### D11 收盘窗口、停机与快照时点
 
 - 权威侧见 `003` §3.8。
-- 我们（收盘）：control 的结束时间进 `CloseSchedule`（`PairArbStrategy.java:162-164`、`risk/CloseSchedule.java:29-37`）：-3 分钟撤单并置 EXITING（END_OF_DAY 不平仓），收盘点对仍在退出中的策略撤单并强制写快照（`PairArbStrategy.java:652-674`）；这两个点除行情回调外还有 1 秒 timer 入口（`app/TradeBotMain.java:164-172`）。
+- 我们（收盘）：control 的结束时间进 `CloseSchedule`（`PairArbStrategy.java:162-164`、`risk/CloseSchedule.java:29-37`）：-3 分钟撤单并置 EXITING（END_OF_DAY 不平仓），收盘点对仍在退出中的策略撤单并强制写快照（`PairArbStrategy.java:663-685`）；这两个点除行情回调外还有 1 秒 timer 入口（`app/TradeBotMain.java:164-172`）。
 - 我们（停机）：`--stop-timeout-seconds`（默认 60）内没停下来，就调 `snapshotNow("shutdown-timeout")` 强制写一份，再等 5 秒（`app/TradeBotMain.java:174-187`、`app/TradeBotApp.java:210-215`）。
 - 理由：收盘后没有行情与回报，把落盘钉在墙钟上，leg A 静默时也能收尾；停机同理，无限等待会让进程永远退不出去，而一份没写的快照会让次日读到「当日已消费」直接拒绝启动。
 - 后果：END_OF_DAY 的快照通常在 -3 分钟撤单终结后立即写出，早于收盘；收盘点的「强制」只对仍在退出中的策略生效，我们不等敞口归零，也不等第 11 次调用。停机超时写出的那份记录的是**尚未打平的仓位**，比没有快照好（次日能起），比打平后落盘差（带着敞口进次日）。
@@ -120,21 +113,21 @@
 ### D12 拒单上限后的动作
 
 - 权威侧见 `003` §3.7。
-- 我们：`stop(RISK)` → 撤两腿全部挂单 → 等终结 → 写快照 → `STOPPED`，不平仓（`PairArbStrategy.java:489-507`、`:529-545`、`risk/StopPlan.java:22`）。
+- 我们：`stop(RISK)` → 撤两腿全部挂单 → 等终结 → 写快照 → `STOPPED`，不平仓（`PairArbStrategy.java:500-518`、`:540-556`、`risk/StopPlan.java:22`）。
 - 理由：停机后留在簿上的挂单没人管，撤干净才能保证恢复文件与账户一致。
 - 后果：我们停得干净但带着净敞口过夜；权威把存量单留在簿上等人工处理，退出期间还能靠新成交把敞口反向掉。
 
 ### D13 已实现盈亏的时点
 
-- 权威侧见 `003` §3.10、§2.1；主动价路径差距见 G3。
-- 我们：`Position.realized()` 只在腿归零时累计 `realizedAtFlat`，持仓未平时 `realizedAtFlat` 为 0、只剩当日累计手续费的负值（`leg/Position.java:63-76`、`:103-105`）；快照对两腿各传一次（`PairArbStrategy.java:676-689`）。
+- 权威侧见 `003` §3.10、§2.1；主动价路径差距见 G2。
+- 我们：`Position.realized()` 只在腿归零时累计 `realizedAtFlat`，持仓未平时 `realizedAtFlat` 为 0、只剩当日累计手续费的负值（`leg/Position.java:63-76`、`:103-105`）；快照对两腿各传一次（`PairArbStrategy.java:687-700`）。
 - 理由：按「平仓周期」结算，避免把浮盈写成已实现再跨日结转。
 - 后果：快照时有腿持仓则 `pnl` 低于账户权益，差额是未平仓腿的浮盈亏与当日已摊费用；逐笔对账口径与权威不同。
 
 ### D14 flow-control 窗口
 
 - 权威侧见 `003` §3.9。
-- 我们：命中 79/100052/100065/100107 即开一个固定 1 秒窗口（`risk/FlowControlCodes.java:34-38`、`risk/FlowControl.java:15-25`）：窗口内 `RiskPolicy` 返回 `PAUSE`、回调路径不对冲，过期自动恢复（`PairArbStrategy.java:207-217`、`risk/RiskPolicy.java:37-39`）。
+- 我们：命中 79/100052/100065/100107 即开一个固定 1 秒窗口（`risk/FlowControlCodes.java:34-38`、`risk/FlowControl.java:15-25`）：窗口内 `RiskPolicy` 返回 `PAUSE`、回调路径不对冲，过期自动恢复（`PairArbStrategy.java:218-227`、`risk/RiskPolicy.java:37-39`）。
 - 理由：限流是可预期的时间窗，不能靠溢出后的随机状态。
 - 后果：窗口固定 1 秒，与交易所真实的限流窗口无关；窗口内我们连报价一起停，报价尾的对冲也不发，而权威的报价尾仍会对冲。
 
@@ -171,7 +164,7 @@
 ### D17 运营控制面只有 Stop 有生产者
 
 - 权威侧见 `003` §1.7。
-- 我们：`strategy/ControlEvent.java` 的 `Resume`/`SetExternalOffset` 有消费者（`PairArbStrategy.java:372-380`），`ReloadThresholds` 是空实现（`:381-383`），但三者都没有生产者——`onControl` 的调用点只有进程下线（`app/TradeBotMain.java:178`）与策略失败（`app/TradeBotApp.java:344`）。
+- 我们：`strategy/ControlEvent.java` 的 `Resume`/`SetExternalOffset` 有消费者（`PairArbStrategy.java:383-391`），`ReloadThresholds` 是空实现（`:392-394`），但三者都没有生产者——`onControl` 的调用点只有进程下线（`app/TradeBotMain.java:178`）与策略失败（`app/TradeBotApp.java:344`）。
 - 理由：当前运维入口只接进程停止，恢复与模型变更由部署和重启流程承担；外部偏移当前不接入。
 - 后果：停一次只能重启进程；`tValue` 式外部偏移没有入口，`effective()` 恒等于 `ewma`，模型里的 `TVAR_KEY` 也会因未登记被拒绝；盘中改参数无法生效。
 - 风险：中。停机与改参只能重启，盘中失控时没有软着陆手段。
@@ -194,7 +187,7 @@
 | 5 | 撤单拒的 `Quantity` | **已从源码定论：恒为 0**。我们 `OrderService::reject`（`src/execution/OrderService.cpp:51-76`）`ResponseMsg response{}` 零初始化后从不写 `Quantity`；CTP 撤单拒绝路径（`src/session/ORSServer.cpp:1324-1329`、`:1383-1387`）同样只写 `Response_Type = CANCEL_ORDER_REJECT`，不写 `Quantity`。190 夜盘已见 CTP 以 `New not found for Cancel request` 拒撤（每场 3–8 笔），这些回报的 `Quantity` 按源码就是 0，不必再逐笔拉日志核对。 |
 | 6 | 生产模型文件的合约行首 token 形态 | **已从 190 生产文件定论**：`/etc/quantlink/fasttrade/model.pair` 前两行是 `ag2612 FUTCOM Dependant 0 MID_PX`、`ag2706 FUTCOM Dependant 0 MID_PX`；`control.day.cfg` = `ag2612 model.pair SFE 1 PAIRARB 0900 1500 ag2706 SFE`，`control.night.cfg` = `ag2612 model.pair SFE 1 PAIRARB 2100 0230 ag2706 SFE`。首 token 与 control 符号逐字一致（ag2612 / ag2706），D6 的交叉校验会通过；control 是 9 token，与 `PAIR_TOKENS=9` 一致。 |
 | 7 | 我们的 ORS 与旧 ORS 在 `MinVolume`/`TimeCondition` 上是否等价 | **已从源码定论等价**，不需要各发一笔。权威 `src/ORSServer.cpp:709-750` 与我们 `src/execution/OrderService.cpp:142-192` 同构：`LIMIT + DAY` → `TimeCondition = GFD`、`VolumeCondition = VC_AV`、`MinVolume = 1`（权威 `:744-749`，我们 `:176-181`）；`LIMIT + FAK` → `VC_AV` + `MinVolume = 1`（权威 `:739-740`，我们 `:171-172`）；`LIMIT + IOC/FOK` → `VC_CV` + `MinVolume = Quantity`（权威 `:728-729`，我们 `:160-161`）。 |
-| 10 | FAK 未成交部分的回报类型 | **已从源码定论：落在 `CANCEL_ORDER_CONFIRM`（即 `Canceled`），不是 `Expired`**。我们 `src/session/ORSServer.cpp:1552-1553`、`:1610-1611`：`case THOST_FTDC_OST_Canceled: response.Response_Type = CANCEL_ORDER_CONFIRM;`；`ORDER_EXPIRE` 在整个 `src/` 不存在，所以 `Expired` 分支没有生产者。清零拒单计数（`PairArbStrategy.java:301-306`）这条会走到。 |
+| 10 | FAK 未成交部分的回报类型 | **已从源码定论：落在 `CANCEL_ORDER_CONFIRM`（即 `Canceled`），不是 `Expired`**。我们 `src/session/ORSServer.cpp:1552-1553`、`:1610-1611`：`case THOST_FTDC_OST_Canceled: response.Response_Type = CANCEL_ORDER_CONFIRM;`；`ORDER_EXPIRE` 在整个 `src/` 不存在，所以 `Expired` 分支没有生产者。清零拒单计数（`PairArbStrategy.java:312-317`）这条会走到。 |
 | 12 | 与价格相关的 RMS 规则是否启用、阈值多少 | **已从 190 当前配置定论**（2026-12-12）：ORS 的 `RMS_CONFIG_FILE` 指向 `/var/lib/quantlink/ors/rms/prod.china.rms.xml`（与 `/var/lib/quantlink/data/config/rms/prod.china.rms.xml` 内容相同），未启用 `X_PERCENT_AWAY_FROM_LTP_CHECK` 与 `NEGATIVE_PRICE_OR_QUANTITY_CHECK`；启用 `CANCEL_CONFIRMS_COUNT_CHECK`，`MaxCancelConfirmationLimit=1000`；启用 `TICKER_LIMIT_CHECK`、`QUANTITY_FIRMLEVEL_CHECK`、`ORDER_FREQUENCY_CHECK`；`ALLOWED_SYMBOL_CHECK`、`ORDER_LIMIT_CHECK`、`STOP_LOSS_CHECK` 被注释掉。因此价 0 与负价都不会被价格规则拒绝，重取后的 `LIMIT + DAY` 单会进入撤单确认计数。 |
 
 ### 3.2 仍需实测或配置核对
