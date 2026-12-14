@@ -85,12 +85,15 @@
 - `./config/StrategyConfig.cfg`（`Strategies/ExecutionStrategy.cpp:65`）：`ACCOUNT` → `m_account`，逐字进报单 `AccountID`（`main/CommonClient.cpp:964-965`）；`MAX_POS_SIZE` → `m_maxPosSize`/`m_maxTradedQty`（`:67`、`:70`）；`MAX_ORDERS` → `m_maxOrderCount`（`:68`）；`DSN` → `m_dsn`（`:69`，只用于 daily_init 落库）。
 - `MAX_POS_SIZE`/`MAX_ORDERS` 的比较点只在 `CheckSquareoff`（`Strategies/ExecutionStrategy.cpp:2188`），pair 路径不调用该函数（002 #45），因此这两项对 pair 无行为影响。
 - `--configFile` 指定的连接器配置另提供 `PRODUCT`/`MONITORSHMKEY`/`MONITORSHMSIZE`（`main/main.cpp:443-455`、`Strategies/ExecutionStrategy.cpp:95-99`）；其中的 `ACCOUNT` 只覆盖外层 `PairwiseArbStrategy::m_account`（`main/main.cpp:1008-1011`），正常两腿报单仍用各自 `StrategyConfig.cfg` 账户，仅 deactive 外层反向单用覆盖值（`Strategies/PairwiseArbStrategy.cpp:471`、`:506`）。
+- `StrategyConfig.cfg` 由 `ConfigfileTB` 逐行写入 `m_content[name] = value`，重复键后值覆盖（`common/ConfigfileReader.cpp:39-53`）。
+- 连接器的 `EXCHANGES` 按逗号拆分后插入 `INTERESTED_EXCHANGES`，一个进程可挂多所（`hftbase/Connector/include/connectorconfig.h:283-289`）。
 - 命令行开关（`main/main.cpp`）：
   - `--controlFile`：只装 `simConfig[0]`，一个进程一个策略（`:638-642`）。
   - `--controlList`：control 列表，可多策略（`:644-658`）；与 `--squareOff` 同用时改读 `../controls/control.squareoff.list` 与 `../models/model.squareoff.list`（`:648-658`）。
   - `--selfBook`（`:474-482`）、`--selfTrade`（`:483-490`）、`--fillReject`（`:490-496`）、`--squareOff`（`:498-504`）：分别打开自建簿、自成交处理、撤单拒补记成交、停机控制；默认全关（`main/include/TradeBotUtils.h:653`、`:654`、`:657`、`:668`）。
   - `--useInvisibleBook`（`:525-531`）：打开 `m_bUseInvisibleBook`，默认 false（`main/include/TradeBotUtils.h:658`），语义见 §3.5。
   - `--strategyID`（`:702-706`）：daily_init 文件名用的策略号。
+- `m_currDate` 的来源：`--dateFile` 存在时取日期文件的第一行；否则 Live 模式取系统日历日，其它模式取 `--startDate`（`main/TradeBotUtils.cpp:2598-2648`）。起止时间都直接用同一个 `m_currDate` 拼 epoch（`:2672-2687`），跨午夜不做调整；夜盘必须由调用方传入正确的交易日，否则结束时间会落在过去。
 - 运行模式：Live 构造后 `m_Active = false`（`Strategies/ExecutionStrategy.cpp:386-389`），要靠信号放行报价；Sim 模式构造即 true。
 
 ### 1.7 运营信号
@@ -192,7 +195,15 @@ pair 路径涉及的模型键分三类：参与决策（§2.1）、读入但不�
 | `TVAR_KEY` / `TCACHE_KEY` | -1（不建通道） | `:318-319` |
 | `PERCENT_LEVEL` | 1 | `:270` |
 | `AHEAD_PERCENT` | 100（同时 `USE_AHEAD_PERCENT = false`） | `:245`、`:255` |
+| `CROSS` / `IMPROVE` | 1e9 | `:279`、`:282` |
+| `CLOSE_CROSS` | 1e11 | `:278` |
+| `MAX_CROSS` / `MAX_LONG_CROSS` / `MAX_SHORT_CROSS` | 1e9 | `:286-288` |
+| `CROSS_TARGET` / `CROSS_TICKS` | 0 | `:280-281` |
+| `CLOSE_IMPROVE` | -1 | `:290` |
+| `CLOSE_PNL` | true | `:250` |
 | `BEGIN_PLACE`、`LONG_PLACE`、`SHORT_PLACE`、`BEGIN_REMOVE`、`LONG_REMOVE`、`SHORT_REMOVE`、`ALPHA` | 0 | 无显式初值，靠 `simConfig` 是全局数组的静态零初始化（`main/main.cpp:80`）；`ALPHA = 0` 时 EMA 不更新 |
+
+默认值下主动价的 0 价交叉/改进分支不命中：交叉判据需要 `bidCross > place + CROSS`（或对应的 `CLOSE_CROSS`），改进判据需要 `bidImprove > place + IMPROVE`，默认阈值都远大于正常价差；`CLOSE_IMPROVE = -1` 也过不了 `> 0`（分支条件见 §2.1）。
 
 ## 3. 语义
 
@@ -244,7 +255,7 @@ pair 路径涉及的模型键分三类：参与决策（§2.1）、读入但不�
 - 两条触发路径：
   - 报价尾：本轮报价循环走完（四个阈值非 -1 且两腿 best 非 0）执行 `m_agg_repeat = 0; Hedge();`（`:407-408`）。不看阈值、不看 10ms、不看 flow-control。
   - 回报路径：`m_Active && !m_wating_stop` 时由 `ShouldHedge` 门控（`:631-638`）：先过 flow-control 时间门（`:749-753`）；A 腿订单全成（`status == TRADED`）直接触发（`:758-767`）；否则 B 腿 `Response_Type == 7`（`CANCEL_CONFIRM`，与 `CANCEL_ORDER_REJECT` 同值，002 #18）或任一腿成交（`:768-774`）时，`abs(Exposure()) >= m_hedge_thres_qty - 1e-9`（`:780`）或（敞口 ≠ 0 且距 `m_lastTradeTime` ≥ 10ms）（`:786`）才触发。
-- `Hedge()`（`:797-838`）：`exposure > 0` 且 B 腿卖在途 < 2 → 以 `B.bidPx[0] − (++m_agg_repeat) × SLOP × B.tick` 卖 `exposure`；`exposure < 0` 且买在途 < 2 → `B.askPx[0] + (++m_agg_repeat) × SLOP × tick` 买 `−exposure`；同向在途 ≥ 2 不发（`:802`、`:820`）。每发一张把 `m_lastTradeTime` 更新为当前时间（`:807`、`:826`）。
+- `Hedge()`（`:797-838`）：`exposure > 0` 且 B 腿卖在途 < 2 → 以 `B.bidPx[0] − (++m_agg_repeat) × SLOP × B.tick` 卖 `exposure`；`exposure < 0` 且买在途 < 2 → `B.askPx[0] + (++m_agg_repeat) × SLOP × tick` 买 `−exposure`；同向在途 ≥ 2 不发（`:802`、`:820`）。调用 `Send*Order2` 后无论返回真假都把 `m_lastTradeTime` 更新为当前时间（`:805-809`、`:823-827`），同价拒发也刷新。
 - `m_lastTradeTime` 初值 `UINT64_MAX`（`:19`）；A 腿成交且（换了订单号 或 该单全成）时重写（`:575-582`）。
 - `m_agg_repeat` 在报价尾归零（`:407`），信号恢复时置 1（`:1024`）；一个报价周期内每发一张对冲单加 1。
 - 成交方式：对冲单以 `CROSS` 发出，`CommonClient::SendNewOrder` 把 `CROSS` 映射成 `Duration = FAK`、其余 `DAY`（`main/CommonClient.cpp:998-1001`）——立即成交否则撤销，不挂单。
