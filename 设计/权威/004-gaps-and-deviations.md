@@ -110,12 +110,13 @@
 - 理由：腿名交叉校验防止「看的是 A 合约、交易的是 B 合约」；交易所的真相与权威一致地放在数据文件里，而不是 control。
 - 后果：8 token 的 control 现在能启动（交易所取 product-master）；9 token 但交易所与 product-master 不一致时拒绝启动。模型只写指标行、不写合约行时仍拒绝。
 
-### D7 一个进程一个策略
+### D7 配置层只加载一个 control 行
 
 - 权威（`003` §1.6）：`--controlList` 可装多策略，`--controlFile` 只装第一个。
-- 我们：单 control 文件、单行、单策略（`app/ControlFile.java:63-73`）。
-- 理由：工作区约定 `1 strategy = 1 runner`。
-- 后果：多策略要靠多进程，进程数与账户/ORS 的对应关系由部署保证。
+- 我们：`ControlFile.parse` 只接受一行（`app/ControlFile.java:70-73`），`ConfigRepository` 因此只产出一个策略（`app/ConfigRepository.java:80`）。
+- 但框架已按多策略设计：`BotConfig.strategies` 是 `Map`、`StrategyRegistry.build` 遍历全部、`MarketDataRouter` 按 symbol 分发、`OrderRouter` 按 `orderId` 归属（`app/BotConfig.java:13`、`app/StrategyRegistry.java:23-38`、`routing/MarketDataRouter.java:16-18`、`routing/OrderRouter.java:22-30`）。
+- 理由：先跑通单策略；多策略只差多行 control 解析与逐策略门禁，传输与归属层不需要改。
+- 后果：多策略目前要靠多进程；同进程多策略的代码路径已存在，但配置层不会产生第二个策略。
 
 ### D8 回撤告警频率
 
